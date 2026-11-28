@@ -1,32 +1,45 @@
 use crate::ui::icons_cache::icon_cache::IconCache;
-use egui::{Color32, Id, Rect, Sense, TextureHandle, TextureId, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Id, Rect, Sense, TextureHandle, TextureId, Ui, Vec2, pos2};
 use parking_lot::Mutex;
 use std::sync::Arc;
 
+/// Fuente de la textura del icono
+enum IconSource<'a> {
+    /// Datos en bruto. La carga delega a la caché compartida
+    /// en el momento del render
+    Bytes {
+        name: &'a str,
+        bytes: &'a [u8],
+        cache: Arc<Mutex<IconCache>>,
+    },
+    /// Textura ya resuelta. Se dibuja directamente
+    Texture {
+        handle: TextureHandle,
+        register_as: Option<(&'a str, Arc<Mutex<IconCache>>)>,
+    },
+}
+
 /// Widget builder para renderizar iconos
 ///
-/// Encapsula la configuración de renderizado (tamaño, tinte, id)
-/// y delega la carga, reutilización de la textura a [`IconCache`] compartido
+/// Puede construirse de dos maneras:
+/// - [`BlazeIcon::from_bytes`]: a partir del nombre y los bytes del archivo
+///   de imagen (resolución vía [`IconCache`])
+/// - [`BlazeIcon::from_texture`] / [`BlazeIcon::from_texture_cached`]: a partir
+///   de un [`TextureHandle`] ya cargado. La variante `_cached` además registra
+///   el handle en la caché para que otras llamadas lo reutilicen.
 pub(crate) struct BlazeIcon<'a> {
     id: Id,
     ui: &'a mut Ui,
-    name: &'a str,
-    bytes: &'a [u8],
+    source: IconSource<'a>,
     size: Vec2,
-    icon_cache: Arc<Mutex<IconCache>>,
     tint: Color32,
 }
 
 impl<'a> BlazeIcon<'a> {
-    /// Crea una nueva instancia para un icono
+    /// Crea un icono a partir de `(nombre, bytes)`
     ///
-    /// Genera un [`Id`] por defecto basado en los datos del icono (bytes y nombre)
-    ///
-    /// # Parámetros:
-    /// - `ui`: referencia mutable al contexto de renderizado de egui
-    /// - `icon_data`: tupla con el nombre y los bytes del archivo de imagen
-    /// - `icon_cache`: referencia compartida `thread-safe` a la caché de iconos
-    pub(crate) fn new(
+    /// La textura se resuelve desde el [`IconCache`]
+    pub(crate) fn from_bytes(
         ui: &'a mut Ui,
         icon_data: (&'a str, impl Into<&'a [u8]>),
         icon_cache: Arc<Mutex<IconCache>>,
@@ -36,10 +49,32 @@ impl<'a> BlazeIcon<'a> {
         Self {
             id: ui.id().with(format!("{:?}_{}", bytes, name)),
             ui,
-            name,
-            bytes,
-            size: vec2(20.0, 20.0),
-            icon_cache,
+            source: IconSource::Bytes {
+                name,
+                bytes,
+                cache: icon_cache,
+            },
+            size: Vec2::splat(20.0),
+            tint: Color32::WHITE,
+        }
+    }
+
+    /// Crea un icono a partir de un [`TextureHandle`] ya cargado
+    /// y guardándolo en la caché compartida bajo `cache_key`
+    pub(crate) fn from_texture(
+        ui: &'a mut Ui,
+        name: &'a str,
+        handle: TextureHandle,
+        icon_cache: Arc<Mutex<IconCache>>,
+    ) -> Self {
+        Self {
+            id: ui.id().with(handle.id()),
+            ui,
+            source: IconSource::Texture {
+                handle,
+                register_as: Some((name, icon_cache)),
+            },
+            size: Vec2::splat(20.0),
             tint: Color32::WHITE,
         }
     }
@@ -79,22 +114,33 @@ impl<'a> BlazeIcon<'a> {
         self.paint_rect_internal(rect);
     }
 
-    /// Consume el builder, carga la textura en caché y devuelve su [`TextureId`]
-    #[allow(unused)]
-    pub fn into_texture(mut self) -> TextureId {
-        self.load_texture().id()
-    }
-
-    /// Obtiene el handle de la tectura desde la caché compartida, cargándola si no existe
-    fn load_texture(&mut self) -> TextureHandle {
-        self.icon_cache
-            .lock()
-            .get_or_load(self.ui, self.name, self.bytes, self.size)
+    /// Resuelve el [`TextureId`] según la fuente del icono
+    ///
+    /// - `bytes`: consulta o carga en la caché compartida con el tamaño actual
+    /// - `texture`: si trae `register_at`, lo inserta en la caché con [`Self::size`]
+    fn texture_id(&mut self) -> TextureId {
+        match &self.source {
+            IconSource::Bytes { name, bytes, cache } => cache
+                .lock()
+                .get_or_load(self.ui, name, bytes, self.size)
+                .id(),
+            IconSource::Texture {
+                handle,
+                register_as,
+            } => {
+                if let Some((name, cache)) = register_as {
+                    cache
+                        .lock()
+                        .insert_no_key(self.ui, name, handle.clone(), self.size);
+                }
+                handle.id()
+            }
+        }
     }
 
     /// Pinta la imagen ajustando los límites del [`Rect`] a pixeles enteros
     fn paint_rect_internal(&mut self, rect: Rect) {
-        let tex_id = self.load_texture().id();
+        let tex_id = self.texture_id();
 
         // redondea las esquinas para evitar borrosidad por subpixel
         let rounded_rect = Rect::from_min_max(

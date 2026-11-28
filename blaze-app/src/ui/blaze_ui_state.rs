@@ -236,6 +236,10 @@ impl BlazeUiState {
                     self.dialog_manager
                         .open_mediaplayer(media_path, media_name, is_audio_only);
                 }
+
+                UiEvent::OpenerNeedsConfirmation { path, verdict } => self
+                    .dialog_manager
+                    .open_opener_needs_confirmation(path, verdict),
             }
         }
     }

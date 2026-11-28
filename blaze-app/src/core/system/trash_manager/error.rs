@@ -3,7 +3,7 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum TrashError {
-    #[error("Error de E/S: {0}")]
+    #[error("Error de I/O: {0}")]
     Io(#[from] io::Error),
 
     #[error("Directorio no escribible: {path:?}")]

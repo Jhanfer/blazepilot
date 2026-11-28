@@ -4,7 +4,10 @@ use crate::core::{
     bootstrap::configs::config_manager::with_configs,
     files::blaze_motor::{motor::BlazeMotor, motor_structs::FileEntry},
     runtime::{bus_structs::UiEvent, event_bus::with_event_bus},
-    system::clipboard::global_clipboard::TOKIO_RUNTIME,
+    system::{
+        clipboard::global_clipboard::TOKIO_RUNTIME,
+        fileopener_module::{error::OpenerError, platform::risk::OpenIntent},
+    },
 };
 use std::{
     cell::{Ref, RefMut},
@@ -170,15 +173,27 @@ impl BlazeCoreState {
         }
     }
 
-    pub fn open_file_by_path(&mut self, path: Arc<Path>) {
+    pub fn open_file_by_path(&mut self, path: Arc<Path>, intent: OpenIntent) {
         let manager_arc = self.file_opener_manager.clone();
         info!("intentando abrir");
-        let mut manager = manager_arc.lock();
-        match manager.open_file(path) {
+
+        let dispatcher = with_event_bus(|e| e.dispatcher(self.active_id()));
+
+        let manager = manager_arc.read();
+        match manager.open_file(path, intent) {
             Ok(_) => {}
-            Err(e) => {
-                warn!("Ha fallado la apertura del archivo: {}", e);
-            }
+            Err(e) => match e {
+                OpenerError::NeedsConfirmation { path, verdict } => {
+                    dispatcher
+                        .send(UiEvent::OpenerNeedsConfirmation { path, verdict })
+                        .ok();
+                }
+                _ => {
+                    dispatcher
+                        .send(UiEvent::ShowError(e.to_string().into()))
+                        .ok();
+                }
+            },
         }
     }
 
@@ -186,12 +201,24 @@ impl BlazeCoreState {
         let path = file.full_path.to_owned();
         let manager_arc = self.file_opener_manager.clone();
         info!("intentando abrir");
-        let mut manager = manager_arc.lock();
-        match manager.open_file(path) {
+
+        let dispatcher = with_event_bus(|e| e.dispatcher(self.active_id()));
+
+        let manager = manager_arc.read();
+        match manager.open_file(path, OpenIntent::Ask) {
             Ok(_) => {}
-            Err(e) => {
-                warn!("Ha fallado la apertura del archivo: {}", e);
-            }
+            Err(e) => match e {
+                OpenerError::NeedsConfirmation { path, verdict } => {
+                    dispatcher
+                        .send(UiEvent::OpenerNeedsConfirmation { path, verdict })
+                        .ok();
+                }
+                _ => {
+                    dispatcher
+                        .send(UiEvent::ShowError(e.to_string().into()))
+                        .ok();
+                }
+            },
         }
     }
 

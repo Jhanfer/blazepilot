@@ -1,7 +1,9 @@
 use crate::{
     core::{
-        blaze_state::BlazeCoreState,
-        blaze_state::state_structs::{TagViewFilter, ViewMode},
+        blaze_state::{
+            BlazeCoreState,
+            state_structs::{TagViewFilter, ViewMode},
+        },
         bootstrap::{
             configs::config_manager::with_configs, quick_access_manager::manager::with_quick_tags,
         },
@@ -9,6 +11,7 @@ use crate::{
             bus_structs::{FileOperation, QuickTagEvent, UiEvent},
             event_bus::with_event_bus,
         },
+        system::fileopener_module::platform::risk::OpenIntent,
     },
     ui::{
         blaze_ui_state::BlazeUiState,
@@ -426,7 +429,10 @@ pub fn tag_views(
                                                 info!("Intentando abrir");
                                                 let path = item.path.to_owned();
                                                 dispatcher
-                                                    .send(FileOperation::OpenFileByPath(path))
+                                                    .send(FileOperation::OpenFileByPath {
+                                                        path,
+                                                        intent: OpenIntent::Ask,
+                                                    })
                                                     .ok();
                                             }
                                         }

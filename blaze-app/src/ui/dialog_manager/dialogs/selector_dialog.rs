@@ -13,7 +13,8 @@
 // limitations under the License.
 
 use egui::{
-    ColorImage, Image, Order, RichText, ScrollArea, TextureHandle, TextureOptions, Ui, Window,
+    Color32, ColorImage, Order, Rect, RichText, ScrollArea, Sense, TextureHandle, TextureOptions,
+    Ui, Vec2, Window, vec2,
 };
 use fast_image_resize as fr;
 use parking_lot::Mutex;
@@ -40,6 +41,7 @@ use crate::{
             dialogs::{DialogButtonKind, dialog_button, dialog_button_spacing, dialog_frame},
             manager::ModalDialog,
         },
+        icons_cache::icons,
         themes::{platform::palette::SectionPalette, theme_manager::with_theme},
     },
 };
@@ -53,9 +55,13 @@ pub struct SelectorData {
     pub path: Arc<Path>,
     pub apps: Vec<AppInfo>,
     pub textures: Vec<Option<egui::TextureHandle>>,
+    pub default_app_id: Option<String>,
+    pub local_default_id: Option<String>,
 }
 
-type PendingApps = (Arc<Path>, Arc<Mutex<Option<Vec<AppInfo>>>>);
+type PendingResult = (Vec<AppInfo>, Option<String>, Option<String>);
+type PendingSlot = Arc<Mutex<Option<PendingResult>>>;
+type PendingApps = (Arc<Path>, PendingSlot);
 
 pub struct AppSelectorDialog {
     pub show_modal: bool,
@@ -94,24 +100,35 @@ impl AppSelectorDialog {
         self.show_modal = true;
         self.state = Some(SelectorState::Loading);
 
-        let slot: Arc<Mutex<Option<Vec<AppInfo>>>> = Arc::new(Mutex::new(None));
+        let slot: PendingSlot = Arc::new(Mutex::new(None));
         let opener = GLOBAL_FILE_OPENER.clone();
         let path_clone = path.clone();
         let slot_clone = slot.clone();
 
-        let mut manager = opener.lock();
-        match manager.get_all_apps(path_clone) {
-            Ok(apps) => {
-                let mut guard = slot_clone.lock();
-                *guard = Some(apps);
-            }
-            Err(e) => warn!("Error obteniendo apps en segundo plano: {}", e),
-        }
+        TOKIO_RUNTIME.spawn_blocking(move || {
+            let manager = opener.read();
+            let apps = match manager.get_all_apps(path_clone.clone()) {
+                Ok(apps) => apps,
+                Err(e) => {
+                    warn!("Error obteniendo apps en segundo plano: {}", e);
+                    Vec::new()
+                }
+            };
+            let default_app_id = manager
+                .get_default_app(path_clone.clone())
+                .ok()
+                .flatten()
+                .map(|app| app.id);
+            let local_default_id = manager.get_local_default_id(path_clone);
+
+            *slot_clone.lock() = Some((apps, default_app_id, local_default_id));
+        });
+
         self.pending_apps = Some((path, slot));
     }
 
     fn poll_pending_apps(&mut self) {
-        let Some((path, slot)) = self.pending_apps.take() else {
+        let Some((path, slot)) = self.pending_apps.as_ref() else {
             return;
         };
 
@@ -119,18 +136,20 @@ impl AppSelectorDialog {
 
         match slot_clone.try_lock() {
             Some(mut guard) => {
-                if let Some(apps) = guard.take() {
+                if let Some((apps, default_app_id, local_default_id)) = guard.take() {
                     let count = apps.len();
 
                     self.state = Some(SelectorState::Ready(SelectorData {
-                        path,
+                        path: path.clone(),
                         apps,
                         textures: vec![None; count],
+                        default_app_id,
+                        local_default_id,
                     }));
                     self.pending_apps = None;
                 }
             }
-            _ => self.pending_apps = Some((path, slot)),
+            _ => self.pending_apps = Some((path.clone(), slot.clone())),
         };
     }
 
@@ -255,21 +274,43 @@ impl AppSelectorDialog {
         let opener = GLOBAL_FILE_OPENER.clone();
 
         ui.horizontal(|ui| {
-            if let Some(texture) = &data.textures[index] {
-                ui.add(Image::new(texture).fit_to_exact_size(egui::vec2(20.0, 20.0)));
+            let button_h = 24.0;
+            let icon_size = 20.0;
+
+            let (slot_rect, _) = ui.allocate_exact_size(vec2(icon_size, button_h), Sense::hover());
+
+            let icon_rect = Rect::from_center_size(slot_rect.center(), Vec2::splat(icon_size));
+
+            if let Some(texture) = data.textures[index].as_ref() {
+                ui.draw_icon_from_handle("", texture.clone())
+                    .size((icon_size, icon_size))
+                    .tint(Color32::WHITE)
+                    .show_at(icon_rect);
             } else {
-                ui.label_ns("🖼");
+                let (icon_name, icon_bytes) = ("image", icons::ICON_IMAGE);
+
+                ui.draw_icon((icon_name, icon_bytes))
+                    .size((icon_size, icon_size))
+                    .tint(palette.icon_primary)
+                    .show_at(icon_rect);
             }
 
             let button_width = ui.available_width();
+            let is_default = data.default_app_id.as_deref() == Some(app.id.as_str());
+            let label = if is_default {
+                format!("★ {}", app.name)
+            } else {
+                app.name.clone()
+            };
+
             let br = ui
-                .blaze_button(&*app.name)
+                .blaze_button(&label)
                 .size((button_width, 24.0))
                 .text_color(palette.fg_primary)
                 .background_color(palette.bg_elevated)
                 .hover_background_color(palette.bg_hover)
                 .stroke_color(egui::Color32::TRANSPARENT)
-                .radius(8)
+                .radius(20)
                 .show();
 
             if br.clicked() {
@@ -278,7 +319,7 @@ impl AppSelectorDialog {
                 let opener_clone = opener.clone();
 
                 TOKIO_RUNTIME.spawn_blocking(move || {
-                    let opener = opener_clone.lock();
+                    let opener = opener_clone.read();
                     if let Err(e) = opener.open_with(&app_id, path_owned) {
                         warn!("Error abriendo: {}", e);
                     }
@@ -297,9 +338,8 @@ impl AppSelectorDialog {
                     let opener_clone = opener.clone();
 
                     TOKIO_RUNTIME.spawn_blocking(move || {
-                        let mut opener = opener_clone.lock();
-                        // save_to_system = false: solo guarda en BlazePilot,
-                        // no toca mimeapps.list del sistema
+                        let mut opener = opener_clone.write();
+                        // save_to_system en false, no tocar el sistema
                         if let Err(e) = opener.set_default_app(path_owned.clone(), &app_id, false) {
                             warn!("Error estableciendo default: {}", e);
                             return; // no intentar abrir si falló el set
@@ -310,6 +350,25 @@ impl AppSelectorDialog {
                     });
 
                     should_close = true;
+                }
+
+                // solo se muestra para la app que es default local y borra
+                // únicamente el TOML de Blaze, sin tocar el sistema.
+                if data.local_default_id.as_deref() == Some(app.id.as_str()) {
+                    ui.separator();
+                    if ui.button(i18n.t("selector_dialog.clear_default")).clicked() {
+                        let path_owned = data.path.clone();
+                        let opener_clone = opener.clone();
+
+                        TOKIO_RUNTIME.spawn_blocking(move || {
+                            let opener = opener_clone.read();
+                            if let Err(e) = opener.clear_local_default(path_owned) {
+                                warn!("Error quitando default de Blaze: {}", e);
+                            }
+                        });
+
+                        should_close = true;
+                    }
                 }
             });
         });
@@ -323,10 +382,7 @@ impl AppSelectorDialog {
         if let Some(SelectorState::Ready(_)) = &self.state {
             self.load_textures(ui);
         }
-
         let i18n = with_configs(|c| c.get_i18n());
-
-        let mut should_close = self.show_modal;
 
         match &self.state {
             None => false,
@@ -367,6 +423,9 @@ impl AppSelectorDialog {
                 !open
             }
             Some(SelectorState::Ready(data)) => {
+                if self.pending_apps.is_some() {
+                    self.pending_apps = None;
+                }
                 let current_theme = with_theme(|t| t.current());
                 let palette = current_theme.dialogs.palette(&current_theme.global);
 
@@ -391,11 +450,12 @@ impl AppSelectorDialog {
                 .order(Order::Foreground)
                 .collapsible(false)
                 .resizable(false)
-                .default_size([480.0, 520.0])
-                .min_size([400.0, 300.0])
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .open(&mut should_close)
+                .open(&mut self.show_modal)
                 .show(ui, |ui| {
+                    ui.set_min_width(250.0);
+                    ui.set_max_width(300.0);
+                    ui.set_min_height(100.0);
                     ui.label_ns(
                         RichText::new(i18n.t("selector_dialog.select_app"))
                             .color(palette.fg_primary)
@@ -405,39 +465,42 @@ impl AppSelectorDialog {
 
                     let height = 320.0;
 
-                    ScrollArea::vertical().max_height(height).show(ui, |ui| {
-                        ui.label_ns(
-                            RichText::new(i18n.t("selector_dialog.recomends"))
-                                .color(palette.fg_primary)
-                                .strong(),
-                        );
-                        ui.add_space(6.0);
+                    ScrollArea::vertical()
+                        .max_height(height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.label_ns(
+                                RichText::new(i18n.t("selector_dialog.recomends"))
+                                    .color(palette.fg_primary)
+                                    .strong(),
+                            );
+                            ui.add_space(6.0);
 
-                        for (i, app) in data.apps.iter().enumerate() {
-                            if app.is_recommended {
-                                close_requested |=
-                                    Self::render_selector_button(ui, app, data, i, &palette);
+                            for (i, app) in data.apps.iter().enumerate() {
+                                if app.is_recommended {
+                                    close_requested |=
+                                        Self::render_selector_button(ui, app, data, i, &palette);
+                                }
                             }
-                        }
 
-                        ui.add_space(12.0);
-                        ui.separator();
-                        ui.add_space(12.0);
+                            ui.add_space(12.0);
+                            ui.separator();
+                            ui.add_space(12.0);
 
-                        ui.label_ns(
-                            RichText::new(i18n.t("selector_dialog.all_apps"))
-                                .color(palette.fg_primary)
-                                .strong(),
-                        );
-                        ui.add_space(6.0);
+                            ui.label_ns(
+                                RichText::new(i18n.t("selector_dialog.all_apps"))
+                                    .color(palette.fg_primary)
+                                    .strong(),
+                            );
+                            ui.add_space(6.0);
 
-                        for (i, app) in data.apps.iter().enumerate() {
-                            if !app.is_recommended {
-                                close_requested |=
-                                    Self::render_selector_button(ui, app, data, i, &palette);
+                            for (i, app) in data.apps.iter().enumerate() {
+                                if !app.is_recommended {
+                                    close_requested |=
+                                        Self::render_selector_button(ui, app, data, i, &palette);
+                                }
                             }
-                        }
-                    });
+                        });
 
                     ui.separator();
                     ui.horizontal(|ui| {
@@ -461,7 +524,6 @@ impl AppSelectorDialog {
                     });
                 });
 
-                self.show_modal = should_close;
                 close_requested
             }
         }

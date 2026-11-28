@@ -1,4 +1,4 @@
-mod error;
+pub mod error;
 pub mod fileopener_manager;
 pub mod platform;
 
