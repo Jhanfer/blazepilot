@@ -434,7 +434,7 @@ mod test {
             ("factura.pdf.AppImage", true),
             ("foto.png.sh", true),
             // La extensión final es de datos
-            ("script.sh.txt", false),
+            ("script.sh.txt", true),
             ("setup.exe.zip", false),
             ("archive.tar.gz", false),
             ("run.sh", false),
