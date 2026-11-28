@@ -277,6 +277,7 @@ select_app = "Выберите приложение"
 recomends = "Рекомендуемые"
 all_apps = "Все приложения"
 select_as_default = "Использовать по умолчанию"
+clear_default = "Убрать значение по умолчанию в Blaze"
 
 [quick_dialog_quick_to_tag]
 title = "Добавить в тег"
@@ -314,3 +315,22 @@ image_not_loaded = "Не удалось загрузить изображени�
 [select_folder_color_dialog]
 title = "Выберите цвет"
 reset_pred = "Вернуть стандартный"
+
+[opener_signal]
+extension_mismatch = "Несоответствие расширения"
+double_extension = "Двойное расширение"
+executable_content = "Исполняемое содержимое"
+desktop_file = "Файл рабочего стола"
+unreadable = "Не читается"
+suspicious_name = "Подозрительное имя"
+
+[opener_needsconf]
+title_low = "Низкий риск"
+title_suspicious = "Подозрительный файл"
+title_dangerous = "Опасный файл"
+body_low = "Этот файл безопасно открывать."
+body_suspicious = "Этот файл может быть опасным. Вы уверены, что хотите его открыть?"
+body_dangerous = "Этот файл опасен. Открытие может навредить вашей системе."
+body_disguised_executable = "Этот файл маскирует исполняемый файл. Открытие может навредить вашей системе."
+btn_open_normal = "Открыть"
+btn_execute = "Выполнить"

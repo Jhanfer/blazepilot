@@ -1,4 +1,4 @@
-use egui::{Color32, Rect, Response, Ui, WidgetText, emath::Numeric};
+use egui::{Color32, Rect, Response, TextureHandle, Ui, WidgetText, emath::Numeric};
 use parking_lot::Mutex;
 use std::{fmt::Debug, hash::Hash, sync::Arc};
 
@@ -93,6 +93,16 @@ pub trait UiExt<'a> {
     /// - `icon_data`: Tupla con el identificador o nombre del icono y los bytes de la imagen
     fn draw_icon(&'a mut self, icon_data: (&'a str, impl Into<&'a [u8]>)) -> BlazeIcon<'a>;
 
+    /// Crea un builder de [`BlazeIcon`] utilizando un [`TextureHandle`] ya cargado
+    ///
+    /// Permite configurar parámetros visuales (como el tamaño o el tinte) antes de
+    /// renderizar el icono en la interfaz
+    ///
+    /// # Parámetros
+    /// - `name`: Nombre del icono que se guardará en caché
+    /// - `handle`: el [`TextureHandle`] precargado que se usará para dibujar el icono
+    fn draw_icon_from_handle(&'a mut self, name: &'a str, handle: TextureHandle) -> BlazeIcon<'a>;
+
     /// Crea un builder de [`PanelBorder`]
     ///
     /// Permite generar bordes de paneles con huecos siguiendo la direción de OpenSide
@@ -159,7 +169,15 @@ impl<'a> UiExt<'a> for Ui {
             d.get_temp::<Arc<Mutex<IconCache>>>(egui::Id::new("icon_cache"))
                 .expect("IconCache no inyectado en el frame")
         });
-        BlazeIcon::new(self, icon_data, cache_arc)
+        BlazeIcon::from_bytes(self, icon_data, cache_arc)
+    }
+
+    fn draw_icon_from_handle(&'a mut self, name: &'a str, handle: TextureHandle) -> BlazeIcon<'a> {
+        let cache_arc = self.data(|d| {
+            d.get_temp::<Arc<Mutex<IconCache>>>(egui::Id::new("icon_cache"))
+                .expect("IconCache no inyectado en el frame")
+        });
+        BlazeIcon::from_texture(self, name, handle, cache_arc)
     }
 
     fn panel_border(&'a mut self, rect: Rect) -> PanelBorder<'a> {

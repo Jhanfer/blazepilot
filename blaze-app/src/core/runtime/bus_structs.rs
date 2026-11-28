@@ -1,5 +1,6 @@
 use crate::core::bootstrap::quick_access_manager::platform::structs::QuickLinks;
 use crate::core::files::blaze_motor::motor_structs::FileEntry;
+use crate::core::system::fileopener_module::platform::risk::{OpenIntent, Verdict};
 use crate::core::system::updater::updater_manager::UpdateMessages;
 use crate::ui::image_preview::image_preview_handler::ImagePreviewState;
 use egui::Color32;
@@ -60,7 +61,10 @@ pub enum FileOperation {
     },
 
     NavigateTo(Arc<Path>),
-    OpenFileByPath(Arc<Path>),
+    OpenFileByPath {
+        path: Arc<Path>,
+        intent: OpenIntent,
+    },
 }
 
 #[derive(Debug)]
@@ -100,6 +104,11 @@ pub enum UiEvent {
     FileConflict(Box<FileConflict>),
 
     ShowError(Box<str>),
+
+    OpenerNeedsConfirmation {
+        path: Arc<Path>,
+        verdict: Verdict,
+    },
 
     ShowGeneric {
         title: Box<str>,

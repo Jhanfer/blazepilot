@@ -277,6 +277,7 @@ select_app = "Seleccionar aplicación"
 recomends = "Recomendadas"
 all_apps = "Todas las apps"
 select_as_default = "Seleccionar como predeterminado"
+clear_default = "Quitar predeterminado de Blaze"
 
 [quick_dialog_quick_to_tag]
 title = "Añadir al tag"
@@ -314,3 +315,22 @@ image_not_loaded = "No se ha podido cargar la imagen"
 [select_folder_color_dialog]
 title = "Selecciona un color"
 reset_pred = "Restaurar predeterminado"
+
+[opener_signal]
+extension_mismatch = "Extensión no coincide"
+double_extension = "Doble extensión"
+executable_content = "Contenido ejecutable"
+desktop_file = "Archivo de escritorio"
+unreadable = "No legible"
+suspicious_name = "Nombre sospechoso"
+
+[opener_needsconf]
+title_low = "Riesgo bajo"
+title_suspicious = "Archivo sospechoso"
+title_dangerous = "Archivo peligroso"
+body_low = "Este archivo es seguro para abrir."
+body_suspicious = "Este archivo podría ser inseguro. ¿Deseas abrirlo?"
+body_dangerous = "Este archivo es peligroso. Abrirlo podría dañar tu sistema."
+body_disguised_executable = "Este archivo es un ejecutable disfrazado. Abrirlo podría dañar tu sistema."
+btn_open_normal = "Abrir"
+btn_execute = "Ejecutar"

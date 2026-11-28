@@ -277,6 +277,7 @@ select_app = "Anwendung auswählen"
 recomends = "Empfohlen"
 all_apps = "Alle Apps"
 select_as_default = "Als Standard festlegen"
+clear_default = "Blaze-Standard entfernen"
 
 [quick_dialog_quick_to_tag]
 title = "Zum Tag hinzufügen"
@@ -314,3 +315,22 @@ image_not_loaded = "Bild konnte nicht geladen werden"
 [select_folder_color_dialog]
 title = "Wähle eine Farbe"
 reset_pred = "Standard wiederherstellen"
+
+[opener_signal]
+extension_mismatch = "Erweiterungs-Ungleichheit"
+double_extension = "Doppelte Erweiterung"
+executable_content = "Ausführbarer Inhalt"
+desktop_file = "Desktop-Datei"
+unreadable = "Nicht lesbar"
+suspicious_name = "Verdächtiger Name"
+
+[opener_needsconf]
+title_low = "Geringes Risiko"
+title_suspicious = "Verdächtige Datei"
+title_dangerous = "Gefährliche Datei"
+body_low = "Diese Datei ist sicher zu öffnen."
+body_suspicious = "Diese Datei könnte unsicher sein. Sind Sie sicher, dass Sie sie öffnen möchten?"
+body_dangerous = "Diese Datei ist gefährlich. Das Öffnen kann Ihr System beschädigen."
+body_disguised_executable = "Diese Datei tariert eine ausführbare Datei vor. Das Öffnen kann Ihr System beschädigen."
+btn_open_normal = "Öffnen"
+btn_execute = "Ausführen"

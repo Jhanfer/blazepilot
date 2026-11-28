@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use parking_lot::Mutex;
+use parking_lot::RwLock;
 use tokio::sync::Mutex as TokioMutex;
 use tracing::{debug, warn};
 
@@ -51,7 +51,7 @@ pub struct BlazeCoreState {
     pub clipboard: GlobalClipboard,
     pub active_tasks: usize,
     pub motor: Rc<RefCell<BlazeMotor>>,
-    pub file_opener_manager: Arc<Mutex<FileOpenerManager>>,
+    pub file_opener_manager: Arc<RwLock<FileOpenerManager>>,
     pub pending_scroll_to: Option<usize>,
     pub scroll_offset: f32,
     pub rubber_band: RubberBand,

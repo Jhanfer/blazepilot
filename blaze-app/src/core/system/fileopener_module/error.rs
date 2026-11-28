@@ -1,3 +1,4 @@
+use crate::core::system::fileopener_module::platform::risk::Verdict;
 use std::{path::Path, sync::Arc};
 use thiserror::Error;
 
@@ -33,6 +34,12 @@ pub enum OpenerError {
 
     #[error("xdg-mime ha retornado error")]
     XDGMimeError,
+
+    #[error("El archivo necesita una confirmación antes: {}, {:?}", path.display(), verdict)]
+    NeedsConfirmation { path: Arc<Path>, verdict: Verdict },
+
+    #[error("No es un archivo.")]
+    IsNotAFile,
 }
 
 pub type OpenerResult<T> = Result<T, OpenerError>;

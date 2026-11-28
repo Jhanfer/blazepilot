@@ -1,4 +1,5 @@
 pub mod opener_trait;
+pub mod risk;
 pub use crate::core::system::fileopener_module::platform::opener_trait::FileOpener;
 
 #[cfg(target_os = "linux")]
