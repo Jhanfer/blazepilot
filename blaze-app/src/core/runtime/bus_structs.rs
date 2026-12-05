@@ -1,5 +1,6 @@
 use crate::core::bootstrap::quick_access_manager::platform::structs::QuickLinks;
 use crate::core::files::blaze_motor::motor_structs::FileEntry;
+use crate::core::system::fileopener_module::platform::risk::{OpenIntent, Verdict};
 use crate::core::system::updater::updater_manager::UpdateMessages;
 use crate::ui::image_preview::image_preview_handler::ImagePreviewState;
 use egui::Color32;
@@ -69,9 +70,13 @@ pub enum FileOperation {
     /// Cambia el directorio activo de la navegación a `«Arc<Path>»`
     NavigateTo(Arc<Path>),
 
-    /// Abre directamente el archivo ubicado en `«Arc<Path>»` con su acción
-    /// predeterminada
-    OpenFileByPath(Arc<Path>),
+    /// Abre el archivo indicado en `«path»` aplicando el modo de apertura definido en [`OpenIntent`]
+    OpenFileByPath {
+        /// Ruta del archivo que se desea abrir
+        path: Arc<Path>,
+        /// Modo o estrategia de apertura que determina cómo gestionar el archivo
+        intent: OpenIntent,
+    },
 
     /// Notifica un cambio en los dispositivos de almacenamiento montados o conectados
     DisksChanged,
@@ -125,14 +130,17 @@ pub enum UiEvent {
     /// Muestra un mensaje de error al usuario
     ShowError(Box<str>),
 
+    /// Solicita confirmación al usuario antes de abrir `«path»` según
+    /// el resultado del análisis de riesgo («[`Verdict`]»)
+    OpenerNeedsConfirmation { path: Arc<Path>, verdict: Verdict },
+
     /// Muestra un diálogo informativo genérico con `«title»` y `«message»`
     ShowGeneric { title: Box<str>, message: Box<str> },
 
     /// Abre el selector de color personalizado para la carpeta
-    /// identificada por `«folder_id»`
     ShowFolderColorSelector { folder_id: FileId },
 
-    /// Muestra el aviso para instalar `Blaze` en el sistema
+    /// Muestra el diálogo para instalar la `Blaze` en el sistema
     ShowWantToInstall,
 
     /// Abre la vista de configuración de `Blaze`

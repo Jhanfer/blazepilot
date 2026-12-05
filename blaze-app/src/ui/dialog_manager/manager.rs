@@ -5,16 +5,19 @@ use file_id::FileId;
 use uuid::Uuid;
 
 use crate::{
-    core::runtime::bus_structs::QuickTagEvent,
+    core::{
+        runtime::bus_structs::QuickTagEvent, system::fileopener_module::platform::risk::Verdict,
+    },
     ui::{
         dialog_manager::dialogs::{
             config_dialog::configs_dialog::ConfigDialog, error_dialog::ErrorDialog,
             folder_color_selector_dialog::FolderColorSelector,
             image_preview_dialog::ImagePreviewDialog, media_player_dialog::MediaPlayerDialog,
-            quick_dialogs::QuickAccDialog, selector_dialog::AppSelectorDialog,
-            show_generic_message::ShowGenericDialog, sure_to_delete::SureToDeleteDialog,
-            sure_to_move_to::SureToMoveToDialog, update_dialog::UpdateDialog,
-            want_donwload::WantToDonwloadDialog, want_to_install::WantToInstallDialog,
+            opener_needs_dialogs::OpenerNeedsConfirmationDialog, quick_dialogs::QuickAccDialog,
+            selector_dialog::AppSelectorDialog, show_generic_message::ShowGenericDialog,
+            sure_to_delete::SureToDeleteDialog, sure_to_move_to::SureToMoveToDialog,
+            update_dialog::UpdateDialog, want_donwload::WantToDonwloadDialog,
+            want_to_install::WantToInstallDialog,
         },
         image_preview::image_preview_handler::ImagePreviewState,
     },
@@ -40,6 +43,7 @@ pub struct DialogManager {
     pub quick_dialog: QuickAccDialog,
     pub want_to_donwload: WantToDonwloadDialog,
     pub media_player_dialog: MediaPlayerDialog,
+    pub opener_needs_conf_dialog: OpenerNeedsConfirmationDialog,
 }
 
 impl DialogManager {
@@ -58,6 +62,7 @@ impl DialogManager {
             quick_dialog: QuickAccDialog::new(),
             want_to_donwload: WantToDonwloadDialog::new(),
             media_player_dialog: MediaPlayerDialog::new(),
+            opener_needs_conf_dialog: OpenerNeedsConfirmationDialog::new(),
         }
     }
 
@@ -125,6 +130,10 @@ impl DialogManager {
             .open(media_path, media_name, is_audio_only);
     }
 
+    pub fn open_opener_needs_confirmation(&mut self, path: Arc<Path>, verdict: Verdict) {
+        self.opener_needs_conf_dialog.open(path, verdict);
+    }
+
     pub fn render_area(&mut self, ui: &mut Ui) {
         let dialogs: Vec<&mut dyn ModalDialog> = vec![
             &mut self.selector_dialog,
@@ -140,6 +149,7 @@ impl DialogManager {
             &mut self.quick_dialog,
             &mut self.want_to_donwload,
             &mut self.media_player_dialog,
+            &mut self.opener_needs_conf_dialog,
         ];
 
         let open_dialog = dialogs.into_iter().find(|d| d.is_open());

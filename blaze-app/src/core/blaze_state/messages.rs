@@ -321,8 +321,8 @@ impl BlazeCoreState {
                     self.navigate_to(path);
                 }
 
-                FileOperation::OpenFileByPath(path) => {
-                    self.open_file_by_path(path);
+                FileOperation::OpenFileByPath { path, intent } => {
+                    self.open_file_by_path(path, intent);
                 }
 
                 FileOperation::DisksChanged => {
