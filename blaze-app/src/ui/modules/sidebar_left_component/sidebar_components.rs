@@ -103,12 +103,14 @@ pub fn render_local_buttons(
     }
 }
 
-pub fn render_drives_button(
+pub fn render_drives_button<F>(
     ui: &mut Ui,
-    state: &mut BlazeCoreState,
-    drive: Disk,
+    drive: &Arc<Disk>,
     ui_state: &mut BlazeUiState,
-) {
+    callback: F,
+) where
+    F: FnOnce(Arc<Path>),
+{
     let current_theme = with_theme(|t| t.current());
     let palette = current_theme.sidebar_left.palette(&current_theme.global);
     let i18n = with_configs(|c| c.get_i18n());
@@ -201,13 +203,13 @@ pub fn render_drives_button(
     if btn_resp.clicked() && is_mounted {
         let path_string = drive.mountpoint.clone().unwrap_or_default();
         let path = PathBuf::from(path_string);
-        state.navigate_to(path.as_path().into());
+        callback(path.into())
     }
 
     if btn_resp.secondary_clicked() {
         ui_state.context_menu_state.handle_response(&btn_resp);
         ui_state.context_menu_state.kind = ContextMenuKind::DrivesPanel;
-        ui_state.context_menu_state.target_drive = Some(drive);
+        ui_state.context_menu_state.target_drive = Some(Arc::clone(drive));
     }
 
     btn_resp.on_hover_text(used_percentage);

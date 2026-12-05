@@ -12,6 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::core::files::blaze_motor::error::MotorResult;
+use crate::core::files::blaze_motor::motor_structs::FileSource;
+use crate::core::files::blaze_motor::tab_state::{BlazeTabBuilder, BlazeTabState};
+use crate::core::runtime::event_bus::with_event_bus;
+use crate::core::system::disk_reader::disk_manager::DiskManager;
+use crate::core::system::knowndirs::knowndirs_manager::KnownDirsManager;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -20,13 +26,6 @@ use std::vec;
 use tokio::sync::Mutex;
 use tracing::error;
 use uuid::Uuid;
-
-use crate::core::files::blaze_motor::error::MotorResult;
-use crate::core::files::blaze_motor::motor_structs::FileSource;
-use crate::core::files::blaze_motor::tab_state::{BlazeTabBuilder, BlazeTabState};
-use crate::core::runtime::event_bus::with_event_bus;
-use crate::core::system::disk_reader::disk_manager::DiskManager;
-use crate::core::system::knowndirs::knowndirs_manager::KnownDirsManager;
 
 #[must_use = "Llama .build() para construir motor"]
 pub struct BlazeMotorBuilder {
@@ -63,7 +62,7 @@ impl BlazeMotorBuilder {
         {
             let mut mgr_guard = disk_manager.lock().await;
             mgr_guard.load_disks().await;
-            if let Err(e) = mgr_guard.start_watcher_linux(disk_manager.clone()).await {
+            if let Err(e) = mgr_guard.start_disk_watcher(disk_manager.clone()).await {
                 error!("Error inicializando watcher de discos: {}", e);
             }
         }

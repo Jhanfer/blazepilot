@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{cell::Cell, path::Path, sync::Arc};
 
 use crate::{
     core::{
@@ -129,17 +129,55 @@ fn render_expanded_panel(
                             ui.add_space(10.0);
 
                             let manager = state.motor.borrow_mut().disk_manager.clone();
-                            let drives = TOKIO_RUNTIME.block_on(async {
-                                let manager = manager.lock().await;
-                                manager.get_partitions().await
-                            });
+                            let cached = state.cached_disks.clone();
 
-                            ui.vertical(|ui| {
-                                for drive in drives {
-                                    render_drives_button(ui, state, drive, ui_state);
-                                    ui.add_space(2.0);
+                            let should_spawn = {
+                                let mut cache = cached.lock();
+                                if (cache.dirty_flag() || cache.is_cache_empty())
+                                    && !cache.is_scanning()
+                                {
+                                    cache.set_is_scanning(true);
+                                    true
+                                } else {
+                                    false
                                 }
-                            });
+                            };
+
+                            if should_spawn {
+                                let cached_clone = cached.clone();
+                                TOKIO_RUNTIME.spawn(async move {
+                                    let mut manager = manager.lock().await;
+                                    let drives = manager.load_disks().await;
+
+                                    let mut cache = cached_clone.lock();
+                                    cache.replace_disks(drives);
+                                    cache.set_is_scanning(false);
+                                    cache.set_dirty_flag(false);
+                                });
+                                ui.request_repaint();
+                            }
+
+                            let drives = {
+                                let guard = cached.lock();
+                                guard.get_disk().clone()
+                            };
+
+                            if !drives.is_empty() {
+                                let action: Cell<Option<Arc<Path>>> = Cell::new(None);
+
+                                ui.vertical(|ui| {
+                                    for drive in drives {
+                                        render_drives_button(ui, &drive, ui_state, |path| {
+                                            action.set(Some(path));
+                                        });
+                                        ui.add_space(2.0);
+                                    }
+                                });
+
+                                if let Some(path) = action.take() {
+                                    state.navigate_to(path);
+                                }
+                            }
 
                             let mut ctx_menu = std::mem::take(&mut ui_state.context_menu_state);
 

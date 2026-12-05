@@ -324,6 +324,10 @@ impl BlazeCoreState {
                 FileOperation::OpenFileByPath(path) => {
                     self.open_file_by_path(path);
                 }
+
+                FileOperation::DisksChanged => {
+                    self.cached_disks.lock().set_dirty_flag(true);
+                }
             }
         }
     }
