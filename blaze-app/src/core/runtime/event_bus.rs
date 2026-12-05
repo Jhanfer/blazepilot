@@ -21,8 +21,9 @@ use crossbeam_channel::unbounded;
 use crossbeam_channel::{Receiver, SendError, Sender};
 use dashmap::DashMap;
 use once_cell::sync::Lazy;
+use parking_lot::RwLock;
 use std::cell::Cell;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -66,9 +67,22 @@ impl ChannelGroup {
             sizer: ChannelPair::new(),
             extended: ChannelPair::new(),
             thumbnails: ChannelPair::new(),
-            notifier: Arc::new(|| {}),
+            notifier: redraw_notifier(),
         }
     }
+}
+
+static REDRAW_NOTIFIER: OnceLock<Arc<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+pub fn set_redraw_notifier(f: Arc<dyn Fn() + Send + Sync>) {
+    let _ = REDRAW_NOTIFIER.set(f);
+}
+
+fn redraw_notifier() -> Arc<dyn Fn() + Send + Sync> {
+    REDRAW_NOTIFIER
+        .get()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(|| {}))
 }
 
 pub struct EventBus {
@@ -87,7 +101,14 @@ thread_local! {
     static ACTIVE_TAB_ID: Cell<Uuid> = const { Cell::new(Uuid::nil()) };
 }
 
+static ACTIVE_TAB: Lazy<RwLock<Uuid>> = Lazy::new(|| RwLock::new(Uuid::nil()));
+
+pub fn active_tab_id() -> Uuid {
+    *ACTIVE_TAB.read()
+}
+
 pub fn set_active_tab(id: Uuid) {
+    *ACTIVE_TAB.write() = id;
     ACTIVE_TAB_ID.with(|c| c.set(id));
 }
 
@@ -104,7 +125,7 @@ impl Dispatcher {
     pub fn current() -> Self {
         let tab_id = TASK_TAB_ID
             .try_with(|id| *id)
-            .unwrap_or_else(|_| ACTIVE_TAB_ID.with(|c| c.get()));
+            .unwrap_or_else(|_| active_tab_id());
 
         Self { tab_id }
     }

@@ -1,3 +1,4 @@
+use crate::core::system::disk_reader::disk::Disk;
 use egui::{Pos2, pos2};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -290,5 +291,71 @@ impl<K: Eq + Hash> RequestSet<K> {
     pub fn reset(&mut self) {
         self.clear();
         self.shrink();
+    }
+}
+
+/// Caché de memoria del listado de dispositivos de almacenamiento
+/// y su estado de sincronización
+///
+/// Inicia marcada como `«dirty»` en `«true»` por defecto para forzar
+/// lecturas iniciales antes de consumir la lista de caché
+#[derive(Debug, Clone)]
+pub struct CalcDisks {
+    /// Indica si la caché está desactualizada y requiere un nuevo escaneo
+    dirty: bool,
+    /// Indica si hay una operación de escaneo de discos en curso para evitar
+    /// lanzamientos duplicados
+    is_scanning: bool,
+    /// Lista en caché de los discos detectados en el último escaneo completado
+    disk: Vec<Arc<Disk>>,
+}
+
+impl Default for CalcDisks {
+    fn default() -> Self {
+        Self {
+            dirty: true,
+            is_scanning: false,
+            disk: vec![],
+        }
+    }
+}
+
+impl CalcDisks {
+    /// Devuelve `«true»` si actualmente hay un escaneo de discos en curso
+    pub fn is_scanning(&self) -> bool {
+        self.is_scanning
+    }
+
+    /// Actualiza el estado del escaneo en curso
+    pub fn set_is_scanning(&mut self, s: bool) {
+        self.is_scanning = s;
+    }
+
+    /// Devuelve `«true»` si la caché está marcada como desactualizada
+    pub fn dirty_flag(&self) -> bool {
+        self.dirty
+    }
+
+    /// Marca o limpia el indicador de caché desactualizada
+    pub fn set_dirty_flag(&mut self, f: bool) {
+        self.dirty = f;
+    }
+
+    /// Reemplaza la lista de discos en caché con `«disks»`
+    ///
+    /// No modifica por sí solo los indicadores `«dirty»` ni `«is_escaning»`,
+    /// es decir, que el llamador debe actualizarlos en flujo de ejecución
+    pub fn replace_disks(&mut self, disks: Vec<Arc<Disk>>) {
+        self.disk = disks;
+    }
+
+    /// Devuelve `«true»` si no hay discos almacenados en la caché
+    pub fn is_cache_empty(&self) -> bool {
+        self.disk.is_empty()
+    }
+
+    /// Devuelve una referencia al listado de discos en caché
+    pub fn get_disk(&self) -> &Vec<Arc<Disk>> {
+        &self.disk
     }
 }

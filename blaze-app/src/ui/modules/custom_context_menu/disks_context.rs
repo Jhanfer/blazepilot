@@ -1,14 +1,11 @@
 use crate::ui::modules::custom_context_menu::context_state::ContextMenuState;
-
-use std::{cell::Cell, path::PathBuf};
-
-use egui::Ui;
-use tracing::warn;
-
 use crate::{
     core::{blaze_state::BlazeCoreState, system::clipboard::global_clipboard::TOKIO_RUNTIME},
     ui::icons_cache::icons,
 };
+use egui::Ui;
+use std::{cell::Cell, path::PathBuf};
+use tracing::warn;
 
 impl ContextMenuState {
     //Menú de los discos
@@ -53,9 +50,13 @@ impl ContextMenuState {
                 if let Some(0) = action.get() {
                     if is_mounted {
                         let manager = state.motor.borrow_mut().disk_manager.clone();
-                        TOKIO_RUNTIME.block_on(async {
+                        let drive = drive.clone();
+                        let cached = state.cached_disks.clone();
+                        TOKIO_RUNTIME.spawn(async move {
                             let mut manager = manager.lock().await;
                             manager.mount_disk(&drive).await.ok();
+                            drop(manager);
+                            cached.lock().set_dirty_flag(true);
                         });
                     } else {
                         let path_string = drive.mountpoint.clone().unwrap_or_default();
@@ -93,9 +94,13 @@ impl ContextMenuState {
 
                     if let Some(0) = action.get() {
                         let manager = state.motor.borrow_mut().disk_manager.clone();
-                        TOKIO_RUNTIME.block_on(async {
+                        let drive = drive.clone();
+                        let cached = state.cached_disks.clone();
+                        TOKIO_RUNTIME.spawn(async move {
                             let mut manager = manager.lock().await;
                             manager.eject_disk(&drive).await.ok();
+                            drop(manager);
+                            cached.lock().set_dirty_flag(true);
                         });
                         should_close = true;
                     }
@@ -131,9 +136,13 @@ impl ContextMenuState {
                         }
 
                         let manager = state.motor.borrow_mut().disk_manager.clone();
-                        TOKIO_RUNTIME.block_on(async {
+                        let cached = state.cached_disks.clone();
+                        let drive = drive.clone();
+                        TOKIO_RUNTIME.spawn(async move {
                             let mut manager = manager.lock().await;
-                            manager.unmount_disk(&drive).await.ok();
+                            manager.unmount_disk(&drive, false).await.ok();
+                            drop(manager);
+                            cached.lock().set_dirty_flag(true);
                         });
                         should_close = true;
                     }

@@ -1,6 +1,6 @@
 #![allow(unused)]
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Disk {
     pub display_name: String,
     pub device: Option<String>,
