@@ -98,6 +98,18 @@ impl BlazeEventLoop {
             });
         }
 
+        // notificador global del event bus que despierta a la ventana cuando un
+        // mensaje llega desde fuera del bucle de winit (por ejemplo el disk watcher,
+        // que corre en un hilo de Tokio). Esto debe registrarse antes de construir
+        // BlazeApp, porque Blaze ya crea el primer ChannelGroup al abrir su
+        // pestaña inicial
+        {
+            let notify_window = window.clone();
+            crate::core::runtime::event_bus::set_redraw_notifier(Arc::new(move || {
+                notify_window.request_redraw();
+            }));
+        }
+
         // bloquea síncronamente el runtime tokio para crear el renderizador de la ventana
         let renderer =
             TOKIO_RUNTIME.block_on(Renderer::new(window.clone(), self.render_config.clone()))?;

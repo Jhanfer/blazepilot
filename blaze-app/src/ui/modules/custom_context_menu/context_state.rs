@@ -47,7 +47,7 @@ pub struct ContextMenuState {
     pub source_path: Option<Arc<Path>>,
     pub target_file: Option<Arc<FileEntry>>,
     pub target_sender: Option<Dispatcher>,
-    pub target_drive: Option<Disk>,
+    pub target_drive: Option<Arc<Disk>>,
 
     /// Unicamnente para  modo miller
     pub target_col: Option<usize>,

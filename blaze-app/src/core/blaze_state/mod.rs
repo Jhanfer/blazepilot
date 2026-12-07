@@ -6,15 +6,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use tokio::sync::Mutex as TokioMutex;
 use tracing::{debug, warn};
 
 use crate::{
     core::{
         blaze_state::state_structs::{
-            CalcSet, GridView, MillerView, NewItemType, RequestSet, RubberBand, TagViewFilter,
-            ViewMode, ViewState,
+            CalcDisks, CalcSet, GridView, MillerView, NewItemType, RequestSet, RubberBand,
+            TagViewFilter, ViewMode, ViewState,
         },
         bootstrap::{
             configs::config_manager::with_configs,
@@ -80,6 +80,7 @@ pub struct BlazeCoreState {
     pub tag_filter: TagViewFilter,
     pub dir_sizes: CalcSet<Arc<Path>>,
     pub fonts: RequestSet<Box<str>>,
+    pub cached_disks: Arc<Mutex<CalcDisks>>,
 }
 
 #[must_use = "llama .build() para crear el state"]
@@ -185,6 +186,7 @@ impl BlazeCoreBuilder {
             extended_info: CalcSet::default(),
             dir_sizes: CalcSet::default(),
             fonts: RequestSet::default(),
+            cached_disks: Default::default(),
         };
 
         let dispatcher = with_event_bus(|e| e.dispatcher(active_id));
