@@ -13,8 +13,8 @@ use tracing::{debug, warn};
 use crate::{
     core::{
         blaze_state::state_structs::{
-            CalcDisks, CalcSet, GridView, MillerView, NewItemType, RequestSet, RubberBand,
-            TagViewFilter, ViewMode, ViewState,
+            CalcDisks, CalcSet, DragDropState, DragOwner, GridView, MillerView, NewItemType,
+            RequestSet, RubberBand, TagViewFilter, ViewMode, ViewState,
         },
         bootstrap::{
             configs::config_manager::with_configs,
@@ -229,5 +229,15 @@ impl BlazeCoreBuilder {
 impl Default for BlazeCoreBuilder {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl BlazeCoreState {
+    pub fn drag_mut(&mut self, owner: DragOwner) -> &mut DragDropState {
+        match owner {
+            DragOwner::Row => &mut self.row_view.drag,
+            DragOwner::Grid => &mut self.grid_view.base.drag,
+            DragOwner::Miller => &mut self.miller_view.base.drag,
+        }
     }
 }

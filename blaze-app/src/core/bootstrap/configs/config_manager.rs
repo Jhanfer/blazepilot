@@ -15,6 +15,7 @@
 use crate::core::{
     blaze_state::state_structs::ViewMode,
     bootstrap::{
+        Translate,
         configs::{
             error::ConfigResult,
             platform::{
@@ -98,7 +99,7 @@ impl ConfigManager {
         self.platform.locale.to_owned()
     }
 
-    pub fn get_i18n(&self) -> Arc<I18n> {
+    pub fn get_i18n(&self) -> Arc<dyn Translate> {
         self.platform.i18n.clone()
     }
 

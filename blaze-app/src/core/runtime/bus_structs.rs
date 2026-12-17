@@ -19,6 +19,13 @@ pub enum FileOperation {
         dest: Arc<Path>,
     },
 
+    /// Copia elementos `«sources»` hacia el directorio `«dest»`
+    /// conservando los originales
+    Copy {
+        sources: Vec<Arc<Path>>,
+        dest: Arc<Path>,
+    },
+
     /// Finaliza un pegado tras cortar, indicando las rutas originales (`«sources»`)
     /// y sus ubicaciones resultante (`«final_targets»`)
     PasteCut {
@@ -86,10 +93,11 @@ pub enum FileOperation {
 /// acción potencialmente destructiva o de desplazamiento masivo
 #[derive(Debug)]
 pub enum SureTo {
-    /// Pide confirmar el movimiento de `«files»` `«(nombre, ruta)»`
+    /// Pide confirmar el movimiento de `«files»` `«(nombre, ruta)»`. `«is_copy»` decide si el resultado es move o Copy
     SureToMove {
         files: Vec<(Box<str>, Arc<Path>)>,
         dest: Arc<Path>,
+        is_copy: bool,
     },
 
     /// Pide confirmar el borrado permanente de `«files»` `«(nombre, ruta)»`

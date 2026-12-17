@@ -179,13 +179,11 @@ fn render_expanded_panel(
                                 }
                             }
 
-                            let mut ctx_menu = std::mem::take(&mut ui_state.context_menu_state);
-
-                            if ctx_menu.kind == ContextMenuKind::DrivesPanel {
-                                ctx_menu.render_drives_context(ui, state)
-                            }
-
-                            ui_state.context_menu_state = ctx_menu;
+                            ui_state.with_context_menu(|menu| {
+                                if menu.kind == ContextMenuKind::DrivesPanel {
+                                    menu.render_drives_context(ui, state);
+                                }
+                            });
                         });
                 });
         })

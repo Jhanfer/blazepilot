@@ -1,5 +1,5 @@
 use crate::core::system::disk_reader::disk::Disk;
-use egui::{Pos2, pos2};
+use egui::{Pos2, Rect, pos2};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -73,10 +73,7 @@ pub struct RubberBand {
 /// Incluye la vista en row (compact, detailed), grid y miller
 #[derive(Clone)]
 pub struct ViewState {
-    pub is_dragging_files: bool,
-    pub drag_ghost_pos: Option<Pos2>,
-    pub drop_target: Option<Arc<Path>>,
-    pub drop_invalid_target: Option<Arc<Path>>,
+    pub drag: DragDropState,
     pub scroll_area_origin_y: f32,
     pub first_visible: usize,
     pub last_visible: usize,
@@ -87,10 +84,7 @@ pub struct ViewState {
 impl Default for ViewState {
     fn default() -> Self {
         Self {
-            is_dragging_files: false,
-            drag_ghost_pos: None,
-            drop_target: None,
-            drop_invalid_target: None,
+            drag: DragDropState::default(),
             scroll_area_origin_y: 0.0,
             first_visible: 0,
             last_visible: 0,
@@ -132,18 +126,20 @@ pub struct MillerView {
     pub visible_ranges: HashMap<usize, (usize, usize)>,
     pub search_filter: HashMap<usize, String>,
     pub row_height: f32,
+    pub column_rects: HashMap<usize, Rect>,
 }
 
 impl MillerView {
     pub fn default(base_view: ViewState) -> Self {
         Self {
             base: base_view,
-            columns: Vec::new(),
-            opened: HashMap::new(),
-            scroll_offsets: HashMap::new(),
-            visible_ranges: HashMap::new(),
-            search_filter: HashMap::new(),
+            columns: Default::default(),
+            opened: Default::default(),
+            scroll_offsets: Default::default(),
+            visible_ranges: Default::default(),
+            search_filter: Default::default(),
             row_height: 28.0,
+            column_rects: Default::default(),
         }
     }
 }
@@ -358,4 +354,61 @@ impl CalcDisks {
     pub fn get_disk(&self) -> &Vec<Arc<Disk>> {
         &self.disk
     }
+}
+
+/// Estado completo de un arrastre de archivos
+#[derive(Debug, Default, Clone)]
+pub struct DragDropState {
+    active: bool,
+    pub source_col: Option<usize>,
+    pub sources: Vec<Arc<Path>>,
+    pub ghost_pos: Option<Pos2>,
+    pub drop_col: Option<usize>,
+    pub drop_hit: HashMap<usize, (usize, f32)>,
+    pub drop_target: Option<Arc<Path>>,
+    pub drop_invalid: Option<Arc<Path>>,
+}
+
+impl DragDropState {
+    /// Inicia un drag nuevo descartando los restos del anterior
+    pub fn start(&mut self, source_col: Option<usize>, sources: Vec<Arc<Path>>) {
+        self.active = true;
+        self.source_col = source_col;
+        self.sources = sources;
+        self.ghost_pos = None;
+        self.drop_col = None;
+        self.drop_target = None;
+        self.drop_invalid = None;
+    }
+
+    pub fn reset(&mut self) {
+        self.active = false;
+        self.source_col = None;
+        self.sources.clear();
+        self.ghost_pos = None;
+        self.drop_col = None;
+        self.drop_hit.clear();
+        self.drop_target = None;
+        self.drop_invalid = None;
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub fn set_drop(&mut self, target: Option<Arc<Path>>, invalid: Option<Arc<Path>>) {
+        self.drop_target = target;
+        self.drop_invalid = invalid;
+    }
+
+    pub fn take_drop(&mut self) -> (Option<Arc<Path>>, Option<Arc<Path>>) {
+        (self.drop_target.take(), self.drop_invalid.take())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum DragOwner {
+    Row,
+    Grid,
+    Miller,
 }

@@ -6,7 +6,7 @@ use crate::{
         system::{
             clipboard::global_clipboard::TOKIO_RUNTIME,
             extended_info::extended_info_manager::ExtendedInfoMessages,
-            sizer_manager::manager::SizerMessages, trash_manager::manager::get_backend,
+            sizer_manager::manager::SizerMessages,
         },
     },
     ui::{
@@ -15,135 +15,33 @@ use crate::{
         fonts::fonts_manager::with_fonts,
         icons_cache::thumbnails::thumbnails_manager::ThumbnailMessages,
         modules::{
-            custom_context_menu::context_state::ContextMenuKind,
-            drag_drop_logic::drag_files,
-            grid_view::{
-                grid_scroll_view::render_grid_scrollview, rubber_band_logic::render_grid_rubberband,
-            },
+            grid_view::grid_scroll_view::render_grid_scrollview,
             hot_keys::hot_keys_logic,
             island_n_bubble::render_island_bubble,
+            shared::{
+                drag_drop_logic::{DragMetrics, FlatHit, drag_files},
+                panel::{PanelMetrics, background_response_logic},
+                rubber_band::{RubberBandKind, render_rubberband},
+                view_context::ViewContext,
+            },
         },
-        themes::theme_manager::with_theme,
     },
 };
-use egui::{CornerRadius, Frame, Margin, Rect, Stroke, Ui};
+use egui::{CornerRadius, Frame, Margin, Stroke, Ui};
 use std::sync::Arc;
 use tracing::warn;
 use uuid::Uuid;
-
-#[allow(clippy::too_many_arguments)]
-fn background_response_logic(
-    state: &mut BlazeCoreState,
-    ui_state: &mut BlazeUiState,
-    files_len: usize,
-    ui: &mut Ui,
-    panel_top: f32,
-    total_rows: usize,
-    row_height: f32,
-    content_rect: Rect,
-) {
-    let bg_id = ui.id().with("background_interact");
-    let bg_response = ui.interact(
-        ui.available_rect_before_wrap(),
-        bg_id,
-        egui::Sense::click_and_drag(),
-    );
-
-    let dragged_by = bg_response.drag_started_by(egui::PointerButton::Primary)
-        || bg_response.drag_started_by(egui::PointerButton::Secondary);
-
-    if dragged_by {
-        if let Some(orgin) = ui.input(|i| i.pointer.press_origin()) {
-            state.rubber_band.rubber_band_start_content_y =
-                orgin.y - panel_top + state.scroll_offset;
-            state.rubber_band.rubber_band_start = Some(orgin);
-        }
-        state.rubber_band.is_rubber_banding = true;
-    }
-
-    if bg_response.dragged() {
-        state.rubber_band.rubber_band_current = ui.input(|i| i.pointer.interact_pos());
-
-        if let Some(current) = state.rubber_band.rubber_band_current {
-            let total_content_height = total_rows as f32 * row_height;
-            let max_scroll = (total_content_height - content_rect.height()).max(0.0) + 80.0;
-
-            if total_content_height <= content_rect.height() {
-                state.scroll_offset = 0.0;
-            } else {
-                let scroll_speed = 14.0;
-                let scroll_zone = 60.0;
-
-                if current.y > content_rect.max.y - scroll_zone {
-                    let distance = (current.y - (content_rect.max.y - scroll_zone)) / scroll_zone;
-                    let acceleration = distance * distance;
-                    state.scroll_offset += scroll_speed * acceleration;
-                }
-
-                if current.y < content_rect.min.y + scroll_zone {
-                    let distance = ((content_rect.min.y + scroll_zone) - current.y) / scroll_zone;
-                    let acceleration = distance * distance;
-                    state.scroll_offset -= scroll_speed * acceleration;
-                }
-
-                state.scroll_offset = state.scroll_offset.clamp(0.0, max_scroll);
-            }
-        }
-    }
-
-    if bg_response.drag_stopped() {
-        state.rubber_band.is_rubber_banding = false;
-        state.rubber_band.rubber_band_start = None;
-        state.rubber_band.rubber_band_current = None;
-    }
-
-    let cwd = state.cwd();
-    let is_in_trash = get_backend().etched_in_trash_path(&cwd);
-
-    if is_in_trash {
-        let tab_id = state.active_id();
-        let dispatcher = with_event_bus(|e| e.dispatcher(tab_id));
-        if bg_response.secondary_clicked() {
-            ui_state.context_menu_state.handle_response(&bg_response);
-            ui_state.context_menu_state.kind = ContextMenuKind::BackgroundTrash;
-            ui_state.context_menu_state.target_sender = Some(dispatcher);
-            ui_state.context_menu_state.source_path = Some(cwd);
-        }
-    } else {
-        if bg_response.secondary_clicked() {
-            state.deselect_all();
-            state.resize_selection(files_len);
-            ui_state.context_menu_state.handle_response(&bg_response);
-            ui_state.context_menu_state.kind = ContextMenuKind::BackgroundNormal;
-            ui_state.context_menu_state.source_path = Some(cwd);
-        }
-    }
-
-    let mut ctx_menu = std::mem::take(&mut ui_state.context_menu_state);
-    match ctx_menu.kind {
-        ContextMenuKind::BackgroundNormal => ctx_menu.background_context_menu(ui, state),
-        ContextMenuKind::BackgroundTrash => ctx_menu.background_context_menu_in_trash(ui, state),
-        _ => {}
-    }
-    ui_state.context_menu_state = ctx_menu;
-
-    if bg_response.clicked() {
-        state.deselect_all();
-    }
-}
 
 pub fn grid_panel_frame(
     ui: &mut Ui,
     state: &mut BlazeCoreState,
     ui_state: &mut BlazeUiState,
     bottom_padding: i8,
+    ctx: &ViewContext,
 ) {
     let path = state.cwd();
     let files: &[Arc<FileEntry>] = &state.get_files_for(&path);
     state.resize_selection(files.len());
-
-    let current_theme = with_theme(|t| t.current());
-    let palette = current_theme.main_area.palette(&current_theme.global);
 
     let panel_radius = CornerRadius {
         nw: 0,
@@ -159,7 +57,7 @@ pub fn grid_panel_frame(
             top: 0,
             bottom: 10,
         })
-        .fill(palette.bg_panel)
+        .fill(ctx.palette.bg_panel)
         .corner_radius(panel_radius)
         .show(ui, |ui| {
             let original_clip = ui.clip_rect();
@@ -175,20 +73,51 @@ pub fn grid_panel_frame(
             let row_height = state.grid_view.row_height;
 
             //Drag
-            if state.grid_view.base.is_dragging_files {
-                drag_files(ui, state, files, content_rect, row_height);
+            if state.grid_view.base.drag.is_active() {
+                let scroll_offset = state.scroll_offset;
+                let scroll_area_origin_y = state.grid_view.base.scroll_area_origin_y;
+                let cell_size = state.grid_view.cell_size;
+                let cols = state.grid_view.cols;
+                let origin_x = state.grid_view.actual_origin.x;
+
+                drag_files(
+                    ui,
+                    &mut state.grid_view.base.drag,
+                    files,
+                    DragMetrics {
+                        scroll_offset,
+                        scroll_area_origin_y,
+                        column_rect: frame_rect,
+                        row_height,
+                        col_index: None,
+                        flat_layout: FlatHit::Grid {
+                            origin_x,
+                            cell_size,
+                            cols,
+                        },
+                    },
+                    &ctx,
+                );
             }
 
             //Rubberband
             if state.rubber_band.is_rubber_banding {
-                render_grid_rubberband(
+                let cell_size = state.grid_view.cell_size;
+                let cols = state.grid_view.cols;
+                let grid_origin = state.grid_view.actual_origin;
+                render_rubberband(
                     state,
                     files,
                     clipped_painter,
                     content_rect,
                     row_height,
-                    state.grid_view.cell_size,
-                    state.grid_view.cols,
+                    RubberBandKind::Grid {
+                        origin_y: content_rect.min.y,
+                        grid_origin,
+                        cell_size,
+                        cols,
+                    },
+                    &ctx,
                 );
             }
 
@@ -200,16 +129,19 @@ pub fn grid_panel_frame(
             background_response_logic(
                 state,
                 ui_state,
-                files.len(),
                 ui,
-                panel_top,
-                total_rows,
-                row_height,
+                PanelMetrics {
+                    panel_top,
+                    files_len: total_rows,
+                    row_height,
+                    col_index: None,
+                    selection_path: None,
+                },
                 content_rect,
             );
 
             //Scrollview
-            render_grid_scrollview(ui, files, state, ui_state, content_rect);
+            render_grid_scrollview(ui, files, state, ui_state, content_rect, &ctx);
 
             let tab_id = state.active_id();
             let dispatcher = with_event_bus(|e| e.dispatcher(tab_id));
@@ -286,11 +218,8 @@ pub fn grid_panel_frame(
                 });
             }
 
-            if state.grid_view.base.is_dragging_files && !ui.input(|i| i.pointer.any_down()) {
-                state.grid_view.base.is_dragging_files = false;
-                state.grid_view.base.drag_ghost_pos = None;
-                state.grid_view.base.drop_target = None;
-                state.grid_view.base.drop_invalid_target = None;
+            if state.grid_view.base.drag.is_active() && !ui.input(|i| i.pointer.any_down()) {
+                state.grid_view.base.drag.reset();
             }
 
             //Isla y burbuja y las tabs
@@ -306,8 +235,8 @@ pub fn grid_panel_frame(
         .radius(panel_radius)
         .open_side(Some(OpenSide::Top))
         .stroke(Stroke::new(
-            current_theme.global.panel_stroke_width,
-            palette.border_panel,
+            ctx.theme.global.panel_stroke_width,
+            ctx.palette.border_panel,
         ))
         .paint_border();
 }

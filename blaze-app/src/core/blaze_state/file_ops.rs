@@ -156,6 +156,15 @@ impl BlazeCoreState {
         }
     }
 
+    pub fn copy_files(&mut self, sources: Vec<Arc<Path>>, dest: Arc<Path>) {
+        let dispatcher = with_event_bus(|e| e.dispatcher(self.active_id()));
+
+        match self.clipboard.copy_files(sources, dest, &dispatcher) {
+            Ok(_) => {}
+            Err(e) => warn!("Ha ocurrido un error al copiar: {e}"),
+        }
+    }
+
     pub fn paste(&mut self, path: Arc<Path>) {
         match self.clipboard.set_dest(path) {
             Ok(_) => {}

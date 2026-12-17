@@ -1,242 +1,34 @@
 use crate::{
     core::{
-        blaze_state::BlazeCoreState,
+        blaze_state::{BlazeCoreState, state_structs::DragOwner},
         bootstrap::configs::{
-            config_manager::with_configs,
-            platform::linux::conf_structs::{OrderingDirection, OrderingKind, OrderingMode},
+            config_manager::with_configs, platform::linux::conf_structs::OrderingKind,
         },
         files::blaze_motor::motor_structs::FileEntry,
-        runtime::{
-            bus_structs::{SureTo, UiEvent},
-            event_bus::with_event_bus,
-        },
-        system::{
-            extended_info::extended_info_manager::{ExtendedInfo, GitStatus},
-            trash_manager::manager::get_backend,
-        },
+        system::extended_info::extended_info_manager::{ExtendedInfo, GitStatus},
     },
     ui::{
         blaze_ui_state::BlazeUiState,
-        custom_components::{UiExt, text_edit::BlazeTextEdit},
+        custom_components::UiExt,
         icons_cache::thumbnails::thumbnails_manager::Thumbnail,
         modules::{
             custom_context_menu::context_state::ContextMenuKind,
+            shared::{
+                rename::render_rename_field,
+                shared_row_logic::{RowViewKind, handle_row_interactions, new_ff_logic},
+                sort_header::{resize_handle, sort_button, sort_label},
+                view_context::ViewContext,
+            },
             utilities::{ensure_min_lightness, git_dot_color, resolve_icon, text_color_for_git},
         },
-        themes::{platform::color_ops, theme_manager::with_theme},
+        themes::platform::color_ops,
     },
 };
 use egui::{
-    Button, Color32, ColorImage, CursorIcon, FontId, Id, Key, Modifiers, PointerButton, Rect,
-    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextureOptions, Ui, Vec2, pos2,
-    scroll_area::ScrollSource, vec2,
+    Color32, ColorImage, CursorIcon, FontId, PointerButton, Rect, ScrollArea, Sense, Stroke,
+    StrokeKind, TextureOptions, Ui, Vec2, pos2, scroll_area::ScrollSource, vec2,
 };
 use std::{borrow::Cow, collections::HashMap, path::Path, sync::Arc};
-use tracing::info;
-
-fn new_ff_logic(state: &mut BlazeCoreState, ui: &mut Ui) {
-    if let Some(item_type) = state.creating_new.clone() {
-        let creating_new_id = Id::new("creating_new");
-
-        ui.horizontal(|ui| {
-            let response =
-                ui.add(BlazeTextEdit::singleline(&mut state.new_item_buffer).id(creating_new_id));
-
-            if !state.focus_requested {
-                response.request_focus();
-                state.focus_requested = true;
-            }
-
-            if ui.input(|i| i.key_pressed(Key::Enter)) && !state.new_item_buffer.trim().is_empty() {
-                state.create_new(item_type);
-                state.creating_new = None;
-                state.refresh();
-                state.focus_requested = false;
-            }
-
-            if ui.input(|i| i.key_pressed(Key::Escape))
-                || (response.lost_focus() && !ui.input(|i| i.key_pressed(Key::Enter)))
-            {
-                state.creating_new = None;
-                state.focus_requested = false;
-            }
-        });
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn handle_row_interactions(
-    ui: &mut Ui,
-    response: &egui::Response,
-    i: usize,
-    file: &Arc<FileEntry>,
-    state: &mut BlazeCoreState,
-    ui_state: &mut BlazeUiState,
-    files: &[Arc<FileEntry>],
-    content_rect: Rect,
-    rect: Rect,
-) {
-    //Habilitar seleccion con rueda de ratón
-    let middle_clicked = ui.input(|i| {
-        i.pointer.button_pressed(PointerButton::Middle)
-            && i.pointer
-                .interact_pos()
-                .map(|p| rect.contains(p))
-                .unwrap_or(false)
-    });
-
-    if middle_clicked {
-        state.resize_selection(files.len());
-        let currently = state.is_selected(i);
-        state.set_selection(i, !currently);
-        state.set_last_selected_index(Some(i));
-
-        if file.is_dir() {
-            state.add_tab_from_file(&file.full_path);
-        }
-    }
-
-    if response.drag_started_by(PointerButton::Primary) {
-        if !state.is_selected(i) {
-            state.deselect_all();
-            state.resize_selection(files.len());
-            state.set_selection(i, true);
-            state.set_last_selected_index(Some(i));
-            state.set_selection_anchor(Some(i));
-        }
-        state.row_view.is_dragging_files = true;
-    }
-
-    if response.dragged_by(PointerButton::Primary) {
-        state.row_view.drag_ghost_pos = ui.input(|i| i.pointer.interact_pos());
-    }
-
-    if response.drag_stopped() && state.row_view.is_dragging_files {
-        state.row_view.drag_ghost_pos = None;
-
-        let drop_in_file_area = ui
-            .input(|i| i.pointer.interact_pos())
-            .map(|p| p.x <= content_rect.min.x + content_rect.width() * 0.80)
-            .unwrap_or(false);
-
-        if let Some(invalid_target) = state.row_view.drop_invalid_target.take() {
-            info!("No es posible mover a {:?}", invalid_target);
-        }
-
-        if drop_in_file_area {
-            let tab_id = state.active_id();
-            let dispatcher = with_event_bus(|e| e.dispatcher(tab_id));
-
-            if let Some(target) = state.row_view.drop_target.take() {
-                let sources = state.get_selected_paths(files);
-
-                dispatcher
-                    .send(UiEvent::SureTo(SureTo::SureToMove {
-                        files: sources,
-                        dest: target,
-                    }))
-                    .ok();
-            } else {
-                let cwd = state.cwd();
-                let sources = state.get_selected_paths(files);
-
-                if sources.iter().all(|(_, p)| p.parent() == Some(&cwd)) {
-                    return;
-                }
-
-                dispatcher
-                    .send(UiEvent::SureTo(SureTo::SureToMove {
-                        files: sources,
-                        dest: cwd,
-                    }))
-                    .ok();
-            }
-        }
-
-        state.row_view.is_dragging_files = false;
-    }
-
-    if response.secondary_clicked() {
-        state.resize_selection(files.len());
-
-        if ui.input(|i| i.modifiers.ctrl) {
-            let currently = state.is_selected(i);
-            state.set_selection(i, !currently);
-            state.set_last_selected_index(Some(i));
-        } else if !state.is_selected(i) {
-            state.deselect_all();
-            state.resize_selection(files.len());
-            state.set_selection(i, true);
-            state.set_last_selected_index(Some(i));
-        }
-    }
-
-    let cwd = state.cwd();
-    let is_in_trash = get_backend().etched_in_trash_path(&cwd);
-
-    if is_in_trash {
-        let tab_id = state.active_id();
-        let dispatcher = with_event_bus(|e| e.dispatcher(tab_id));
-        if response.secondary_clicked() {
-            ui_state.context_menu_state.handle_response(response);
-            ui_state.context_menu_state.target_sender = Some(dispatcher);
-            ui_state.context_menu_state.kind = ContextMenuKind::FileTrash;
-            ui_state.context_menu_state.source_path = Some(cwd);
-        }
-    } else {
-        let tab_id = state.active_id();
-        let dispatcher = with_event_bus(|e| e.dispatcher(tab_id));
-        if response.secondary_clicked() {
-            ui_state.context_menu_state.handle_response(response);
-            ui_state.context_menu_state.target_file = Some(file.clone());
-            ui_state.context_menu_state.target_sender = Some(dispatcher);
-            ui_state.context_menu_state.kind = ContextMenuKind::FileNormal;
-            ui_state.context_menu_state.source_path = Some(cwd);
-        }
-    }
-}
-
-fn render_rename_field(
-    ui: &mut Ui,
-    file: &Arc<FileEntry>,
-    state: &mut BlazeCoreState,
-    rect: Rect,
-    is_renaming: bool,
-) {
-    let rename_id = Id::new("rename_space");
-
-    let response = ui.put(
-        rect,
-        BlazeTextEdit::singleline(&mut state.rename_buffer)
-            .id(rename_id)
-            .margin(vec2(0.0, 5.0))
-            .font(FontId::default()),
-    );
-
-    if is_renaming && !response.has_focus() {
-        response.request_focus();
-    }
-
-    if response.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-        state.rename(&file.name);
-
-        ui.input_mut(|i| {
-            i.consume_key(Modifiers::NONE, Key::Enter);
-        });
-
-        state.renaming_file = None;
-        return;
-    }
-
-    if ui.input(|i| i.key_pressed(Key::Escape)) {
-        state.renaming_file = None;
-        return;
-    }
-
-    if response.lost_focus() && !response.hovered() {
-        state.renaming_file = None;
-    }
-}
 
 pub fn render_compact_row_scrollview(
     ui: &mut Ui,
@@ -246,13 +38,9 @@ pub fn render_compact_row_scrollview(
     row_height: f32,
     total_rows: usize,
     content_rect: Rect,
+    ctx: &ViewContext,
 ) {
-    let current_theme = with_theme(|t| t.current());
-    let palette = current_theme.main_area.palette(&current_theme.global);
-
     let icon_size = state.row_view.icon_size;
-
-    let i18n = with_configs(|c| c.get_i18n());
 
     ui_state.evict_thumbnail_cache_if_dir_changed(&state.cwd());
     ui_state.enforce_texture_cache_limit(500);
@@ -276,64 +64,27 @@ pub fn render_compact_row_scrollview(
     // Botón Nombre
     let name_btn_rect = Rect::from_min_size(header_rect.min, vec2(name_w, header_height));
 
-    let name_label = match (current_order.kind, current_order.direction) {
-        (OrderingKind::Name, OrderingDirection::Asc) => format!("{} ↑", i18n.t("tools.name")),
-        (OrderingKind::Name, OrderingDirection::Desc) => format!("{} ↓", i18n.t("tools.name")),
-        _ => i18n.t("tools.name").to_string(),
-    };
+    let name_label = sort_label(&ctx, OrderingKind::Name, &current_order, "tools.name");
 
-    if ui
-        .put(
-            name_btn_rect,
-            Button::new(
-                RichText::new(name_label)
-                    .size(11.0)
-                    .color(palette.fg_primary),
-            )
-            .fill(palette.bg_panel)
-            .stroke(Stroke::NONE)
-            .frame(true),
-        )
-        .clicked()
-    {
-        with_configs(|c| {
-            c.set_ordering_mode(match (current_order.kind, current_order.direction) {
-                (OrderingKind::Name, OrderingDirection::Asc) => OrderingMode {
-                    kind: OrderingKind::Name,
-                    direction: OrderingDirection::Desc,
-                    ..current_order
-                },
-                _ => OrderingMode {
-                    kind: OrderingKind::Name,
-                    direction: OrderingDirection::Asc,
-                    ..current_order
-                },
-            });
-        });
-        state.refresh();
-    }
+    sort_button(
+        ui,
+        state,
+        &ctx,
+        name_btn_rect,
+        name_label,
+        OrderingKind::Name,
+        &current_order,
+    );
 
     let handle_w = 4.0;
-    {
-        let (x, id_w, current_w) = (header_rect.min.x + name_w, id_name_w, name_w);
-        let handle_rect = Rect::from_min_size(
-            pos2(x - handle_w / 2.0, header_rect.min.y),
-            vec2(handle_w, header_height),
-        );
-        let handle_id = ui.id().with(("resize_handle", id_w));
-        let handle_response = ui.interact(handle_rect, handle_id, Sense::click_and_drag());
-
-        if handle_response.hovered() || handle_response.dragged() {
-            ui.set_cursor_icon(CursorIcon::ResizeColumn);
-            painter.rect_filled(handle_rect, 0.0, palette.accent);
-        } else {
-            painter.rect_filled(handle_rect, 0.0, palette.fg_secondary);
-        }
-
-        if handle_response.dragged() {
-            let new_w = (current_w + handle_response.drag_delta().x).max(80.0);
-            ui.data_mut(|d| d.insert_temp(id_w, new_w));
-        }
+    let x = header_rect.min.x + name_w;
+    let handle_rect = Rect::from_min_size(
+        pos2(x - handle_w / 2.0, header_rect.min.y),
+        vec2(handle_w, header_height),
+    );
+    let handle_id = ui.id().with(("resize_handle", id_name_w));
+    if let Some(new_w) = resize_handle(ui, &painter, &ctx, handle_rect, handle_id, name_w, 80.0) {
+        ui.data_mut(|d| d.insert_temp(id_name_w, new_w));
     }
 
     //Creacion de carpetas nuevas
@@ -430,6 +181,7 @@ pub fn render_compact_row_scrollview(
                 }
 
                 render_rename_field(ui, file, state, rect, is_renaming);
+
                 continue;
             }
 
@@ -445,52 +197,58 @@ pub fn render_compact_row_scrollview(
             // --- Selección y hover ---
             if response.hovered() {
                 ui.set_cursor_icon(CursorIcon::PointingHand);
-                ui.painter().rect_filled(rect, 5.0, palette.bg_hover);
+                ui.painter().rect_filled(rect, 5.0, ctx.palette.bg_hover);
             }
 
             if state.is_selected(i) {
-                let selection = color_ops::with_alpha(palette.accent, 60);
+                let selection = color_ops::with_alpha(ctx.palette.accent, 60);
                 ui.painter().rect_filled(rect, 5.0, selection);
             }
 
             // Drop target highlight
-            if let Some(ref target) = state.row_view.drop_target.clone() {
+            if let Some(ref target) = state.row_view.drag.drop_target.clone() {
                 if *file.full_path == **target {
                     ui.painter().rect_stroke(
                         rect,
                         5.0,
                         Stroke::new(
-                            current_theme.global.components_stroke_width,
-                            current_theme.global.success(),
+                            ctx.theme.global.components_stroke_width,
+                            ctx.theme.global.success(),
                         ),
                         StrokeKind::Middle,
                     );
                 }
-            } else if let Some(ref target_invalid) = state.row_view.drop_invalid_target.clone()
+            } else if let Some(ref target_invalid) = state.row_view.drag.drop_invalid.clone()
                 && *file.full_path == **target_invalid
             {
                 ui.painter().rect_stroke(
                     rect,
                     5.0,
                     Stroke::new(
-                        current_theme.global.components_stroke_width,
-                        current_theme.global.error(),
+                        ctx.theme.global.components_stroke_width,
+                        ctx.theme.global.error(),
                     ),
                     StrokeKind::Middle,
                 );
             }
 
-            // --- Toda la lógica de interacción original ---
+            // Lógica de interacción
             handle_row_interactions(
                 ui,
                 &response,
-                i,
-                file,
                 state,
                 ui_state,
-                files,
-                content_rect,
                 rect,
+                RowViewKind::Flat {
+                    cwd: &state.cwd(),
+                    content_rect,
+                    use_interact_pos: false,
+                    menu_source_path: true,
+                    file,
+                    files,
+                    i,
+                },
+                DragOwner::Row,
             );
 
             // clicks y selección
@@ -629,13 +387,13 @@ pub fn render_compact_row_scrollview(
                 let dot_rect = Rect::from_center_size(dot_center, vec2(dot_size, dot_size));
                 if let Some(git_status) = git {
                     let label = match git_status {
-                        GitStatus::Modified => i18n.t("git_status.modified"),
-                        GitStatus::Staged => i18n.t("git_status.staged"),
-                        GitStatus::Untracked => i18n.t("git_status.untracked"),
-                        GitStatus::Ignored => i18n.t("git_status.ignored"),
-                        GitStatus::Conflict => i18n.t("git_status.conflict"),
-                        GitStatus::Deleted => i18n.t("git_status.deleted"),
-                        GitStatus::Clean => i18n.t("git_status.clean"),
+                        GitStatus::Modified => ctx.i18n.t("git_status.modified"),
+                        GitStatus::Staged => ctx.i18n.t("git_status.staged"),
+                        GitStatus::Untracked => ctx.i18n.t("git_status.untracked"),
+                        GitStatus::Ignored => ctx.i18n.t("git_status.ignored"),
+                        GitStatus::Conflict => ctx.i18n.t("git_status.conflict"),
+                        GitStatus::Deleted => ctx.i18n.t("git_status.deleted"),
+                        GitStatus::Clean => ctx.i18n.t("git_status.clean"),
                     };
                     ui.interact(dot_rect, ui.id().with(("dot", i)), Sense::hover())
                         .on_hover_text(label);
@@ -672,13 +430,11 @@ pub fn render_compact_row_scrollview(
         }
 
         // Context menu
-        let mut ctx_menu = std::mem::take(&mut ui_state.context_menu_state);
-        match ctx_menu.kind {
-            ContextMenuKind::FileNormal => ctx_menu.file_context_menu(ui, state),
-            ContextMenuKind::FileTrash => ctx_menu.file_context_menu_in_trash(ui, state),
+        ui_state.with_context_menu(|menu| match menu.kind {
+            ContextMenuKind::BackgroundNormal => menu.background_context_menu(ui, state),
+            ContextMenuKind::BackgroundTrash => menu.background_context_menu_in_trash(ui, state),
             _ => {}
-        }
-        ui_state.context_menu_state = ctx_menu;
+        });
 
         if ui_state.needs_repaint || should_repaint {
             ui_state.needs_repaint = false;

@@ -256,6 +256,10 @@ impl BlazeCoreState {
                     self.move_files(sources, dest);
                 }
 
+                FileOperation::Copy { sources, dest } => {
+                    self.copy_files(sources, dest);
+                }
+
                 FileOperation::Trash { files } => {
                     self.move_to_trash(files);
                 }

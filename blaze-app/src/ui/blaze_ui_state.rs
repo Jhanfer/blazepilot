@@ -83,6 +83,14 @@ impl BlazeUiState {
         }
     }
 
+    /// Presta el menú contextual durante el render y lo devuelve siempre
+    pub fn with_context_menu<R>(&mut self, f: impl FnOnce(&mut ContextMenuState) -> R) -> R {
+        let mut menu = std::mem::take(&mut self.context_menu_state);
+        let res = f(&mut menu);
+        self.context_menu_state = menu;
+        res
+    }
+
     pub fn toggle_clipboard(&mut self) {
         self.show_clipboard_manager = !self.show_clipboard_manager
     }
@@ -157,10 +165,20 @@ impl BlazeUiState {
                     self.dialog_manager.open_error_dialog(&message);
                 }
                 UiEvent::SureTo(sureto) => match sureto {
-                    SureTo::SureToMove { files, dest } => {
-                        debug!("Mover {:?} → {:?}", files, dest);
+                    SureTo::SureToMove {
+                        files,
+                        dest,
+                        is_copy,
+                    } => {
+                        debug!(
+                            "{}: {:?} → {:?}",
+                            if is_copy { "Copiar" } else { "Mover" },
+                            files,
+                            dest
+                        );
                         let files: Vec<Arc<Path>> = files.into_iter().map(|(_, p)| p).collect();
-                        self.dialog_manager.open_sure_move_dialog(files, dest);
+                        self.dialog_manager
+                            .open_sure_move_dialog(files, dest, is_copy);
                     }
                     SureTo::SureToDelete { files, tab_id } => {
                         self.dialog_manager.open_sure_to_delete(files, tab_id);

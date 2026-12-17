@@ -43,6 +43,7 @@ pub fn process_event_x11(cwd: Arc<Path>, active_id: Uuid, dropped_files: &[Dropp
             .send(UiEvent::SureTo(SureTo::SureToMove {
                 files: items,
                 dest: cwd.clone(),
+                is_copy: false,
             }))
             .ok();
     }
