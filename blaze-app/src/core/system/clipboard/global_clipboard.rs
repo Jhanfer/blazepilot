@@ -102,6 +102,15 @@ impl GlobalClipboard {
         Self::inner().move_files(items, dest, ConflictStrategy::Ask, sender)
     }
 
+    pub fn copy_files(
+        &self,
+        items: Vec<Arc<Path>>,
+        dest: Arc<Path>,
+        sender: &Dispatcher,
+    ) -> ClipBoardResult<()> {
+        Self::inner().copy_files(items, dest, ConflictStrategy::Ask, sender)
+    }
+
     pub fn move_to_trash(
         &self,
         items: Vec<(Box<str>, Arc<Path>)>,

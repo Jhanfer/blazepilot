@@ -33,6 +33,7 @@ use egui::{Order, RichText, Ui, Window};
 pub struct SureToMoveToDialog {
     pub sources: Option<Vec<Arc<Path>>>,
     pub dest: Option<Arc<Path>>,
+    pub is_copy: bool,
     pub show_modal: bool,
 }
 
@@ -53,6 +54,7 @@ impl SureToMoveToDialog {
         Self {
             sources: None,
             dest: None,
+            is_copy: false,
             show_modal: false,
         }
     }
@@ -61,10 +63,11 @@ impl SureToMoveToDialog {
         self.show_modal = false;
     }
 
-    pub fn open(&mut self, sources: Vec<Arc<Path>>, dest: Arc<Path>) {
+    pub fn open(&mut self, sources: Vec<Arc<Path>>, dest: Arc<Path>, is_copy: bool) {
         self.sources = Some(sources);
         self.dest = Some(dest);
         self.show_modal = true;
+        self.is_copy = is_copy;
     }
 
     pub fn render_dialog(&mut self, ui: &mut Ui) -> bool {
@@ -78,7 +81,18 @@ impl SureToMoveToDialog {
             return false;
         };
 
-        Window::new(RichText::new(i18n.t("move_to_dialog.title")).color(palette.fg_primary))
+        let title_key = if self.is_copy {
+            "move_to_dialog.title_copy"
+        } else {
+            "move_to_dialog.title"
+        };
+        let heading_key = if self.is_copy {
+            "move_to_dialog.heading_copy"
+        } else {
+            "move_to_dialog.heading"
+        };
+
+        Window::new(RichText::new(i18n.t(title_key)).color(palette.fg_primary))
             .frame(dialog_frame(
                 &palette,
                 current_theme.global.panel_stroke_width,
@@ -95,7 +109,7 @@ impl SureToMoveToDialog {
 
                 ui.vertical_centered(|ui| {
                     ui.label_ns(
-                        RichText::new(i18n.t("move_to_dialog.heading"))
+                        RichText::new(i18n.t(heading_key))
                             .color(palette.fg_primary)
                             .size(18.0),
                     );
@@ -157,12 +171,18 @@ impl SureToMoveToDialog {
                     .show()
                     .clicked()
                     {
-                        Dispatcher::current()
-                            .send(FileOperation::Move {
+                        let op = if self.is_copy {
+                            FileOperation::Copy {
                                 sources: sources.to_vec(),
                                 dest: dest.to_owned(),
-                            })
-                            .ok();
+                            }
+                        } else {
+                            FileOperation::Move {
+                                sources: sources.to_vec(),
+                                dest: dest.to_owned(),
+                            }
+                        };
+                        Dispatcher::current().send(op).ok();
                         should_close = true;
                     }
 

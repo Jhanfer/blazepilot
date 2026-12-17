@@ -9,7 +9,7 @@ use crate::core::system::operationstate::operation_manager::with_history;
 use crate::core::system::operationstate::undo_record::UndoRecord;
 use crate::core::system::trash_manager::manager::{TrashBackend, TrashDestination, get_backend};
 use crate::ui::task_manager::tasks::TaskMessage;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::vec;
 use std::{fs, path::Path};
@@ -17,6 +17,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
 
+#[derive(Clone, Copy)]
 pub enum ConflictStrategy {
     Ask, // preguntar al usuario (por defecto)
     #[allow(unused)]
@@ -25,6 +26,24 @@ pub enum ConflictStrategy {
     Rename, // renombrar automáticamente (copia 2, copia 3...)
     #[allow(unused)]
     Skip, // saltar el archivo
+}
+
+struct TransferOutcome {
+    sources: Vec<Arc<Path>>,
+    finals: Vec<Arc<Path>>,
+    errors: usize,
+}
+
+#[derive(Clone, Copy)]
+enum TransferMode {
+    Move,
+    Copy,
+}
+
+impl TransferMode {
+    fn is_cut(self) -> bool {
+        matches!(self, Self::Move)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -163,8 +182,15 @@ impl Clipboard {
             return Err(ClipBoardError::NoDestError);
         };
 
-        let items = inner.items.clone();
-        let mode = inner.mode.clone();
+        let items: Vec<Arc<Path>> = inner.items.iter().map(|i| i.src_path.clone()).collect();
+        let is_cut = matches!(inner.mode, Some(ClipboardMode::Cut));
+        drop(inner);
+
+        let mode = if is_cut {
+            TransferMode::Move
+        } else {
+            TransferMode::Copy
+        };
         let task_id = new_task_id();
 
         sender
@@ -175,176 +201,50 @@ impl Clipboard {
             })
             .ok();
 
-        let inner = Arc::clone(&self.inner);
-
         let sender = sender.clone();
+        let inner_ref = Arc::clone(&self.inner);
+
         TOKIO_RUNTIME.spawn(async move {
-            let mut total_bytes_global: u64 = 0;
-            for item in &items {
-                total_bytes_global += Self::calculate_size(&item.src_path).await;
-            }
+            let outcome = Self::transfer_files(
+                items,
+                dest,
+                mode,
+                ConflictStrategy::Rename,
+                task_id,
+                sender.clone(),
+            )
+            .await;
 
-            info!(total_bytes = %total_bytes_global, "Peso total calculado");
-
-            let copied_bytes_global = Arc::new(AtomicU64::new(0));
-
-            let semaphore = Arc::new(Semaphore::new(3));
-            let mut handles = Vec::default();
-
-            let errors_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-
-            let actual_sources = Arc::new(Mutex::new(Vec::<Arc<Path>>::new()));
-            let actual_finals = Arc::new(Mutex::new(Vec::<Arc<Path>>::new()));
-
-            let is_cut = matches!(mode, Some(ClipboardMode::Cut));
-
-            for item in items {
-                let permit = match semaphore.clone().acquire_owned().await {
-                    Ok(p) => p,
-                    Err(e) => {
-                        errors_count.fetch_add(1, Ordering::Relaxed);
-                        warn!("Acquire error: {:?}", e);
-                        continue;
-                    }
-                };
-
-                let dest = dest.clone();
-                let mode = mode.clone();
-                let sender = sender.clone();
-                let errors = errors_count.clone();
-                let copied_global = copied_bytes_global.clone();
-
-                let src_for_history = Arc::clone(&actual_sources);
-                let final_for_history = Arc::clone(&actual_finals);
-
-                let handle = tokio::spawn(async move {
-                    let _permit = permit;
-
-                    let dest_path_buf = dest.join(&*item.name);
-                    let dest_path = if dest_path_buf.exists() {
-                        match mode {
-                            Some(ClipboardMode::Cut) => {
-                                warn!("Destino ya existe para Cut, saltando");
-                                errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                sender
-                                    .send(UiEvent::ShowError(
-                                        format!("Ya existe '{}' en destino.", item.name).into(),
-                                    ))
-                                    .ok();
-                                return;
-                            }
-                            _ => Self::generate_unique_path(&dest_path_buf),
-                        }
-                    } else {
-                        dest_path_buf.into()
-                    };
-
-                    let src_path_clone = item.src_path.clone();
-                    let dest_path_clone = dest_path.clone();
-
-                    let result = Self::paste_item_with_progress(
-                        item.src_path,
-                        dest_path,
-                        task_id,
-                        &sender,
-                        &copied_global,
-                        total_bytes_global,
-                        is_cut,
-                    )
-                    .await;
-
-                    if let Err(err_msg) = result {
-                        errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-
-                        let msg = err_msg.to_string();
-
-                        let needs_root = matches!(err_msg, ClipBoardError::PermissionDenied(_));
-
-                        sender.send(UiEvent::ShowError(msg.into())).ok();
-
-                        if needs_root {
-                            info!("Error de permisos detectado. Abortando tarea.");
-                        }
-                    } else {
-                        match src_for_history.lock() {
-                            Ok(mut src) => src.push(src_path_clone),
-                            Err(e) => {
-                                errors.fetch_add(1, Ordering::Relaxed);
-                                warn!("Acquire error: {:?}", e);
-                            }
-                        };
-
-                        match final_for_history.lock() {
-                            Ok(mut final_for) => final_for.push(dest_path_clone),
-                            Err(e) => {
-                                errors.fetch_add(1, Ordering::Relaxed);
-                                warn!("Acquire error: {:?}", e);
-                            }
-                        };
-                    }
-                });
-
-                handles.push(handle);
-            }
-
-            for handle in handles {
-                let _ = handle.await;
-            }
-
-            let has_errors = errors_count.load(std::sync::atomic::Ordering::Relaxed) > 0;
-
-            let mut inner = match inner.lock() {
-                Ok(guard) => guard,
-                Err(e) => {
-                    warn!("Error dentro de TOKIO_RUNTIME:Pastex: {}", e);
-                    return;
+            if let Ok(mut inner) = inner_ref.lock() {
+                if is_cut {
+                    inner.mode = None;
+                    inner.items.clear();
                 }
-            };
-
-            if is_cut {
-                inner.mode = None;
-                inner.items.clear();
+                inner.dest_dir = None;
             }
-            inner.dest_dir = None;
 
-            let (actual_sources, actual_finals) = {
-                let sources = actual_sources.lock();
-                let finals = actual_finals.lock();
-
-                match (sources, finals) {
-                    (Ok(s), Ok(f)) => (s.clone(), f.clone()),
-                    _ => {
-                        warn!("mutex envenenado en results de pastex");
-                        return;
-                    }
-                }
-            };
-
-            if !actual_finals.is_empty() {
+            if !outcome.finals.is_empty() {
                 let op = if is_cut {
                     FileOperation::PasteCut {
-                        sources: actual_sources,
-                        final_targets: actual_finals,
+                        sources: outcome.sources,
+                        final_targets: outcome.finals,
                     }
                 } else {
                     FileOperation::PasteCopy {
-                        final_targets: actual_finals,
+                        final_targets: outcome.finals,
                     }
                 };
-
                 sender.send(op).ok();
             }
 
-            info!("Todos los items procesados, mandando Finished");
             sender
                 .send(TaskMessage::Finished {
                     task_id,
-                    success: !has_errors,
+                    success: outcome.errors == 0,
                     task_type: TaskType::CopyPaste,
                     text: "Listo!".to_string(),
                 })
                 .ok();
-            info!("TaskMessage::Finished enviado, success={}", !has_errors);
         });
 
         Ok(())
@@ -607,66 +507,54 @@ impl Clipboard {
         }
     }
 
-    ///Mover archivos
-    fn resolve_dest_path(target: Arc<Path>) -> Arc<Path> {
-        if !target.exists() {
-            return target;
-        }
-
-        let stem = target
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("archivo");
-        let ext = target
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| format!(".{}", e))
-            .unwrap_or_default();
-        let parent = target.parent().unwrap_or(Path::new(""));
-
-        let mut counter = 2;
-        loop {
-            let new_name = format!("{} ({}){}", stem, counter, ext);
-            let new_path = parent.join(new_name);
-            if !new_path.exists() {
-                return new_path.into();
-            }
-            counter += 1;
-        }
-    }
-
-    pub(crate) fn move_files(
-        &self,
+    async fn transfer_files(
         items: Vec<Arc<Path>>,
         dest: Arc<Path>,
+        mode: TransferMode,
         conflict: ConflictStrategy,
-        sender: &Dispatcher,
-    ) -> ClipBoardResult<()> {
-        let task_id = new_task_id();
+        task_id: u64,
+        sender: Dispatcher,
+    ) -> TransferOutcome {
+        let total = items.len();
 
-        sender
-            .send(TaskMessage::Started {
-                task_id,
-                text: "Moviendo archivos...".to_string(),
-                task_type: TaskType::CopyPaste,
-            })
-            .ok();
+        let mut total_bytes_blobal: u64 = 0;
+        for item in &items {
+            total_bytes_blobal += Self::calculate_size(item).await;
+        }
 
-        let sender = sender.clone();
+        let copied_global = Arc::new(AtomicU64::new(0));
+        let semaphore = Arc::new(Semaphore::new(3));
+        let errors_count = Arc::new(AtomicUsize::new(0));
 
-        TOKIO_RUNTIME.spawn(async move {
-            let total = items.len();
-            let mut errors = Vec::new();
-            let mut actual_finals: Vec<Arc<Path>> = Vec::new();
-            let mut actual_sources: Vec<Arc<Path>> = Vec::new();
+        let actual_sources = Arc::new(Mutex::new(Vec::<Arc<Path>>::new()));
+        let actual_finals = Arc::new(Mutex::new(Vec::<Arc<Path>>::new()));
 
-            for (done, source) in items.iter().enumerate() {
-                let file_name = match source.file_name() {
-                    Some(n) => n,
-                    None => {
-                        errors.push(format!("Ruta inválida: {:?}", source));
-                        continue;
-                    }
+        let mut handles = Vec::with_capacity(total);
+
+        for (done, source) in items.into_iter().enumerate() {
+            let permit = match semaphore.clone().acquire_owned().await {
+                Ok(p) => p,
+                Err(e) => {
+                    errors_count.fetch_add(1, Ordering::Relaxed);
+                    warn!("Error de semáforo de tokio: {e}");
+                    continue;
+                }
+            };
+
+            let dest = dest.clone();
+            let sender = sender.clone();
+            let errors = errors_count.clone();
+            let copied_global = copied_global.clone();
+            let src_for_history = Arc::clone(&actual_sources);
+            let final_for_history = Arc::clone(&actual_finals);
+
+            let handle = tokio::spawn(async move {
+                let _permit = permit;
+
+                let Some(file_name) = source.file_name() else {
+                    errors.fetch_add(1, Ordering::Relaxed);
+                    warn!("Ruta inválida: {:?}", source);
+                    return;
                 };
 
                 let target = dest.join(file_name);
@@ -674,7 +562,7 @@ impl Clipboard {
                 let final_target = if target.exists() {
                     match conflict {
                         ConflictStrategy::Overwrite => target.into(),
-                        ConflictStrategy::Rename => Self::resolve_dest_path(target.into()),
+                        ConflictStrategy::Rename => Self::generate_unique_path(&target),
                         ConflictStrategy::Skip => {
                             sender
                                 .send(TaskMessage::Progress {
@@ -684,7 +572,7 @@ impl Clipboard {
                                     task_type: TaskType::CopyPaste,
                                 })
                                 .ok();
-                            continue;
+                            return;
                         }
                         ConflictStrategy::Ask => {
                             sender
@@ -696,83 +584,144 @@ impl Clipboard {
                                 )))
                                 .ok();
 
-                            continue;
+                            return;
                         }
                     }
                 } else {
                     target.into()
                 };
 
-                let result = fs::rename(source, &final_target)
-                    .map_err(ClipBoardError::Io)
-                    .or_else(|_| {
-                        if source.is_dir() {
-                            Self::copy_dir_recursive(source.to_owned(), final_target.to_owned())
-                                .and_then(|_| {
-                                    fs::remove_dir_all(source).map_err(ClipBoardError::Io)
-                                })
-                        } else {
-                            fs::copy(source, &final_target)
-                                .map_err(ClipBoardError::Io)
-                                .and_then(|_| fs::remove_file(source).map_err(ClipBoardError::Io))
-                        }
-                    });
+                let src_clone = source.clone();
+                let dest_clone = final_target.clone();
 
-                if result.is_ok() {
-                    actual_sources.push(source.to_owned());
-                    actual_finals.push(final_target.clone());
-                } else if let Err(e) = result {
-                    errors.push(format!("Error moviendo '{:?}': {}", file_name, e));
+                let result = Self::paste_item_with_progress(
+                    source.clone(),
+                    final_target,
+                    task_id,
+                    &sender,
+                    &copied_global,
+                    total_bytes_blobal,
+                    mode.is_cut(),
+                )
+                .await;
+
+                if let Err(e) = result {
+                    errors.fetch_add(1, Ordering::Relaxed);
+                    sender.send(UiEvent::ShowError(e.to_string().into())).ok();
+                    return;
+                }
+
+                if let Ok(mut s) = src_for_history.lock() {
+                    s.push(src_clone);
+                }
+                if let Ok(mut f) = final_for_history.lock() {
+                    f.push(dest_clone);
                 }
 
                 sender
                     .send(TaskMessage::Progress {
                         task_id,
                         progress: (done + 1) as f32 / total as f32,
-                        text: format!("Moviendo {}...", file_name.to_string_lossy()),
+                        text: format!("Procesado: {}", file_name.to_string_lossy()),
                         task_type: TaskType::CopyPaste,
                     })
                     .ok();
+            });
+
+            handles.push(handle);
+        }
+
+        for handle in handles {
+            let _ = handle.await;
+        }
+
+        TransferOutcome {
+            sources: actual_sources.lock().map(|s| s.clone()).unwrap_or_default(),
+            errors: errors_count.load(Ordering::Relaxed),
+            finals: actual_finals.lock().map(|s| s.clone()).unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn move_files(
+        &self,
+        items: Vec<Arc<Path>>,
+        dest: Arc<Path>,
+        conflict: ConflictStrategy,
+        sender: &Dispatcher,
+    ) -> ClipBoardResult<()> {
+        self.run_transfer(items, dest, TransferMode::Move, conflict, sender)
+    }
+
+    pub(crate) fn copy_files(
+        &self,
+        items: Vec<Arc<Path>>,
+        dest: Arc<Path>,
+        conflict: ConflictStrategy,
+        sender: &Dispatcher,
+    ) -> ClipBoardResult<()> {
+        self.run_transfer(items, dest, TransferMode::Copy, conflict, sender)
+    }
+
+    fn run_transfer(
+        &self,
+        items: Vec<Arc<Path>>,
+        dest: Arc<Path>,
+        mode: TransferMode,
+        conflict: ConflictStrategy,
+        sender: &Dispatcher,
+    ) -> ClipBoardResult<()> {
+        let task_id = new_task_id();
+        let verb = if mode.is_cut() {
+            "Moviendo"
+        } else {
+            "Copiando"
+        };
+
+        sender
+            .send(TaskMessage::Started {
+                task_id,
+                text: format!("{verb} archivos..."),
+                task_type: TaskType::CopyPaste,
+            })
+            .ok();
+
+        let sender = sender.clone();
+
+        TOKIO_RUNTIME.spawn(async move {
+            let outcome =
+                Self::transfer_files(items, dest, mode, conflict, task_id, sender.clone()).await;
+
+            if !outcome.finals.is_empty() {
+                let record = if mode.is_cut() {
+                    UndoRecord::MoveBack {
+                        from: outcome.finals,
+                        to: outcome.sources,
+                    }
+                } else {
+                    UndoRecord::DeleteCopied {
+                        paths: outcome.finals,
+                    }
+                };
+
+                with_history(|h| h.push(record));
             }
 
-            if !actual_finals.is_empty() {
-                with_history(|h| {
-                    h.push(UndoRecord::MoveBack {
-                        from: actual_finals,
-                        to: actual_sources,
-                    })
-                });
-            }
+            let verb_done = if mode.is_cut() { "movidos" } else { "copiados" };
 
             sender
                 .send(TaskMessage::Finished {
                     task_id,
-                    success: errors.is_empty(),
+                    success: outcome.errors == 0,
                     task_type: TaskType::CopyPaste,
-                    text: if errors.is_empty() {
-                        "Archivos movidos".to_string()
+                    text: if outcome.errors == 0 {
+                        format!("Archivos {verb_done}")
                     } else {
-                        format!("{} errores al mover", errors.len())
+                        format!("{} errores", outcome.errors)
                     },
                 })
                 .ok();
         });
 
-        Ok(())
-    }
-
-    fn copy_dir_recursive(src: Arc<Path>, dst: Arc<Path>) -> ClipBoardResult<()> {
-        fs::create_dir_all(&dst)?;
-        for entry in fs::read_dir(src)? {
-            let entry = entry?;
-            let src_path = entry.path();
-            let dst_path = dst.join(entry.file_name());
-            if src_path.is_dir() {
-                Self::copy_dir_recursive(src_path.into(), dst_path.into())?;
-            } else {
-                fs::copy(&src_path, &dst_path)?;
-            }
-        }
         Ok(())
     }
 

@@ -1,7 +1,9 @@
 use crate::{
     core::{
-        blaze_state::BlazeCoreState,
-        blaze_state::state_structs::{LayoutMode, ViewMode},
+        blaze_state::{
+            BlazeCoreState,
+            state_structs::{LayoutMode, ViewMode},
+        },
         bootstrap::configs::config_manager::with_configs,
     },
     ui::{
@@ -11,7 +13,8 @@ use crate::{
             detailed_view::detailed_row_panel::detailed_row_panel_frame,
             grid_view::render_grid_panel_view::grid_panel_frame,
             miller_view::miller_panel_view::miller_panel_frame, render_tags_view::tag_views,
-            row_view::render_row_panel_view::row_panel_frame, tools_view::tools,
+            row_view::render_row_panel_view::row_panel_frame, shared::view_context::ViewContext,
+            tools_view::tools,
         },
         themes::theme_manager::with_theme,
     },
@@ -32,6 +35,14 @@ pub fn render_views(ui: &mut Ui, state: &mut BlazeCoreState, ui_state: &mut Blaz
     );
 
     let current_theme = with_theme(|t| t.current());
+    let i18n = with_configs(|c| c.get_i18n());
+
+    let ctx = ViewContext {
+        theme: current_theme.clone(),
+        palette: current_theme.main_area.palette(&current_theme.global),
+        i18n: i18n,
+    };
+
     let bottom_padding = 10.0 as i8;
 
     let custom_frame = Frame::NONE
@@ -200,27 +211,17 @@ pub fn render_views(ui: &mut Ui, state: &mut BlazeCoreState, ui_state: &mut Blaz
 
         match &state.view_mode {
             ViewMode::Normal(layout) => match layout.to_owned() {
-                LayoutMode::Row => {
-                    row_panel_frame(ui, state, ui_state, bottom_padding);
-                }
-
+                LayoutMode::Row => row_panel_frame(ui, state, ui_state, bottom_padding, &ctx),
                 LayoutMode::RowDetailed => {
-                    detailed_row_panel_frame(ui, state, ui_state, bottom_padding);
+                    detailed_row_panel_frame(ui, state, ui_state, bottom_padding, &ctx)
                 }
-
-                LayoutMode::Grid => {
-                    grid_panel_frame(ui, state, ui_state, bottom_padding);
-                }
-
+                LayoutMode::Grid => grid_panel_frame(ui, state, ui_state, bottom_padding, &ctx),
                 LayoutMode::Compact => {
-                    compact_row_panel_frame(ui, state, ui_state, bottom_padding);
+                    compact_row_panel_frame(ui, state, ui_state, bottom_padding, &ctx)
                 }
-
-                LayoutMode::Miller => miller_panel_frame(ui, state, ui_state, bottom_padding),
+                LayoutMode::Miller => miller_panel_frame(ui, state, ui_state, bottom_padding, &ctx),
             },
-            ViewMode::Tags(_) => {
-                tag_views(ui, state, ui_state, bottom_padding);
-            }
+            ViewMode::Tags(_) => tag_views(ui, state, ui_state, bottom_padding),
         }
     });
 }

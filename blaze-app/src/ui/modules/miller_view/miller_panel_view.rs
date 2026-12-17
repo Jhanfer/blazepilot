@@ -6,7 +6,7 @@ use crate::{
         system::{
             clipboard::global_clipboard::TOKIO_RUNTIME,
             extended_info::extended_info_manager::ExtendedInfoMessages,
-            sizer_manager::manager::SizerMessages, trash_manager::manager::get_backend,
+            sizer_manager::manager::SizerMessages,
         },
     },
     ui::{
@@ -15,128 +15,29 @@ use crate::{
         fonts::fonts_manager::with_fonts,
         icons_cache::thumbnails::thumbnails_manager::ThumbnailMessages,
         modules::{
-            custom_context_menu::context_state::ContextMenuKind, hot_keys::hot_keys_logic,
+            hot_keys::hot_keys_logic,
             island_n_bubble::render_island_bubble,
             miller_view::miller_scrollview::render_miller_scrollview,
+            shared::{
+                drag_drop_logic::{DragMetrics, FlatHit, drag_files},
+                panel::{PanelMetrics, background_response_logic},
+                view_context::ViewContext,
+            },
         },
-        themes::theme_manager::with_theme,
     },
 };
-use egui::{CornerRadius, Frame, Margin, Rect, ScrollArea, Sense, Stroke, Ui};
+use egui::{CornerRadius, Frame, Margin, ScrollArea, Sense, Stroke, StrokeKind, Ui};
 use std::{path::Path, sync::Arc};
 use tracing::warn;
 use uuid::Uuid;
-
-#[allow(clippy::too_many_arguments)]
-fn background_response_logic(
-    state: &mut BlazeCoreState,
-    ui_state: &mut BlazeUiState,
-    files_len: usize,
-    ui: &mut Ui,
-    panel_top: f32,
-    row_height: f32,
-    content_rect: Rect,
-    col_index: usize,
-) {
-    let bg_id = ui.id().with(("background_interact", col_index));
-    let bg_response = ui.interact(
-        ui.available_rect_before_wrap(),
-        bg_id,
-        egui::Sense::click_and_drag(),
-    );
-
-    let dragged_by = bg_response.drag_started_by(egui::PointerButton::Primary)
-        || bg_response.drag_started_by(egui::PointerButton::Secondary);
-
-    if dragged_by {
-        if let Some(orgin) = ui.input(|i| i.pointer.press_origin()) {
-            state.rubber_band.rubber_band_start_content_y =
-                orgin.y - panel_top + state.scroll_offset;
-            state.rubber_band.rubber_band_start = Some(orgin);
-        }
-        state.rubber_band.is_rubber_banding = true;
-    }
-
-    if bg_response.dragged() {
-        state.rubber_band.rubber_band_current = ui.input(|i| i.pointer.interact_pos());
-
-        if let Some(current) = state.rubber_band.rubber_band_current {
-            let total_content_height = files_len as f32 * row_height;
-            let max_scroll = (total_content_height - content_rect.height()).max(0.0) + 80.0;
-
-            if total_content_height <= content_rect.height() {
-                state.scroll_offset = 0.0;
-            } else {
-                let scroll_speed = 14.0;
-                let scroll_zone = 60.0;
-
-                if current.y > content_rect.max.y - scroll_zone {
-                    let distance = (current.y - (content_rect.max.y - scroll_zone)) / scroll_zone;
-                    let acceleration = distance * distance;
-                    state.scroll_offset += scroll_speed * acceleration;
-                }
-
-                if current.y < content_rect.min.y + scroll_zone {
-                    let distance = ((content_rect.min.y + scroll_zone) - current.y) / scroll_zone;
-                    let acceleration = distance * distance;
-                    state.scroll_offset -= scroll_speed * acceleration;
-                }
-
-                state.scroll_offset = state.scroll_offset.clamp(0.0, max_scroll);
-            }
-        }
-    }
-
-    if bg_response.drag_stopped() {
-        state.rubber_band.is_rubber_banding = false;
-        state.rubber_band.rubber_band_start = None;
-        state.rubber_band.rubber_band_current = None;
-    }
-
-    let cwd = state.cwd();
-    let is_in_trash = get_backend().etched_in_trash_path(&cwd);
-
-    if is_in_trash {
-        let tab_id = state.active_id();
-        let dispatcher = with_event_bus(|e| e.dispatcher(tab_id));
-        if bg_response.secondary_clicked() {
-            ui_state.context_menu_state.handle_response(&bg_response);
-            ui_state.context_menu_state.kind = ContextMenuKind::BackgroundTrash;
-            ui_state.context_menu_state.target_sender = Some(dispatcher);
-            ui_state.context_menu_state.source_path = Some(cwd);
-        }
-    } else {
-        if bg_response.secondary_clicked() {
-            state.deselect_all();
-            state.resize_selection(files_len);
-            ui_state.context_menu_state.handle_response(&bg_response);
-            ui_state.context_menu_state.kind = ContextMenuKind::BackgroundNormal;
-            ui_state.context_menu_state.source_path = Some(cwd);
-        }
-    }
-
-    let mut ctx_menu = std::mem::take(&mut ui_state.context_menu_state);
-    match ctx_menu.kind {
-        ContextMenuKind::BackgroundNormal => ctx_menu.background_context_menu(ui, state),
-        ContextMenuKind::BackgroundTrash => ctx_menu.background_context_menu_in_trash(ui, state),
-        _ => {}
-    }
-    ui_state.context_menu_state = ctx_menu;
-
-    if bg_response.clicked() {
-        state.deselect_all();
-    }
-}
 
 pub fn miller_panel_frame(
     ui: &mut Ui,
     state: &mut BlazeCoreState,
     ui_state: &mut BlazeUiState,
     bottom_padding: i8,
+    ctx: &ViewContext,
 ) {
-    let current_theme = with_theme(|t| t.current());
-    let palette = current_theme.main_area.palette(&current_theme.global);
-
     ScrollArea::horizontal()
         .id_salt("miller_horizontal")
         .show(ui, |ui| {
@@ -154,6 +55,18 @@ pub fn miller_panel_frame(
 
                 // rutas de las columnas existentes
                 let column_paths: Vec<Arc<Path>> = state.miller_view.columns.clone();
+
+                state
+                    .miller_view
+                    .column_rects
+                    .retain(|&k, _| k < column_paths.len());
+
+                state
+                    .miller_view
+                    .base
+                    .drag
+                    .drop_hit
+                    .retain(|&k, _| k < column_paths.len());
 
                 for (col_index, col_path) in column_paths.iter().enumerate() {
                     let is_focused = focused == *col_path;
@@ -173,7 +86,7 @@ pub fn miller_panel_frame(
                             top: 0,
                             bottom: 5,
                         })
-                        .fill(palette.bg_panel)
+                        .fill(ctx.palette.bg_panel)
                         .corner_radius(panel_radius)
                         .show(ui, |ui| {
                             let original_clip = ui.clip_rect();
@@ -185,7 +98,8 @@ pub fn miller_panel_frame(
                             let content_rect = ui.viewport_rect();
                             let panel_top = content_rect.min.y;
 
-                            let row_height = state.miller_view.row_height;
+                            let row_height =
+                                (state.miller_view.base.icon_size + 8.0).clamp(28.0, 64.0);
 
                             if !ui.memory(|m| m.focused().is_some()) {
                                 ui.memory_mut(|m| m.request_focus(ui.id()));
@@ -195,12 +109,15 @@ pub fn miller_panel_frame(
                             background_response_logic(
                                 state,
                                 ui_state,
-                                files.len(),
                                 ui,
-                                panel_top,
-                                row_height,
+                                PanelMetrics {
+                                    panel_top,
+                                    files_len: files.len(),
+                                    row_height,
+                                    col_index: Some(col_index),
+                                    selection_path: Some(col_path),
+                                },
                                 content_rect,
-                                col_index,
                             );
 
                             let tab_id = state.active_id();
@@ -283,6 +200,34 @@ pub fn miller_panel_frame(
                                 });
                             }
 
+                            if state.miller_view.base.drag.is_active() {
+                                let column_rect = state
+                                    .miller_view
+                                    .column_rects
+                                    .get(&col_index)
+                                    .copied()
+                                    .unwrap_or(frame_rect);
+
+                                let scroll_offset = state.scroll_offset;
+                                let scroll_area_origin_y =
+                                    state.miller_view.base.scroll_area_origin_y;
+
+                                drag_files(
+                                    ui,
+                                    &mut state.miller_view.base.drag,
+                                    files,
+                                    DragMetrics {
+                                        scroll_offset,
+                                        scroll_area_origin_y,
+                                        column_rect,
+                                        row_height,
+                                        col_index: Some(col_index),
+                                        flat_layout: FlatHit::Rows,
+                                    },
+                                    &ctx,
+                                );
+                            }
+
                             //Scrollview
                             render_miller_scrollview(
                                 ui,
@@ -290,18 +235,9 @@ pub fn miller_panel_frame(
                                 state,
                                 ui_state,
                                 col_index,
-                                content_rect,
                                 col_path.clone(),
+                                &ctx,
                             );
-
-                            if state.miller_view.base.is_dragging_files
-                                && !ui.input(|i| i.pointer.any_down())
-                            {
-                                state.miller_view.base.is_dragging_files = false;
-                                state.miller_view.base.drag_ghost_pos = None;
-                                state.miller_view.base.drop_target = None;
-                                state.miller_view.base.drop_invalid_target = None;
-                            }
 
                             //hotkeys
                             if is_focused {
@@ -313,6 +249,19 @@ pub fn miller_panel_frame(
                         .response;
 
                     let frame_rect = frame_response.rect;
+
+                    state.miller_view.column_rects.insert(col_index, frame_rect);
+
+                    if state.miller_view.base.drag.is_active()
+                        && state.miller_view.base.drag.drop_col == Some(col_index)
+                    {
+                        ui.painter().rect_stroke(
+                            frame_rect,
+                            panel_radius,
+                            Stroke::new(2.0, ctx.palette.accent),
+                            StrokeKind::Middle,
+                        );
+                    }
 
                     let interaction = ui.interact(
                         frame_rect,
@@ -331,8 +280,8 @@ pub fn miller_panel_frame(
                         .radius(panel_radius)
                         .open_side(Some(OpenSide::Top))
                         .stroke(Stroke::new(
-                            current_theme.global.panel_stroke_width,
-                            palette.border_panel,
+                            ctx.theme.global.panel_stroke_width,
+                            ctx.palette.border_panel,
                         ))
                         .paint_border();
                 }

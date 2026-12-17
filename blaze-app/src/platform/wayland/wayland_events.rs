@@ -88,6 +88,7 @@ impl EventTrait for WaylandDndReceiver {
                             .send(UiEvent::SureTo(SureTo::SureToMove {
                                 files: items,
                                 dest: cwd.clone(),
+                                is_copy: false,
                             }))
                             .ok();
                     }

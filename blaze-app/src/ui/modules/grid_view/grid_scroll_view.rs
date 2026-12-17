@@ -1,16 +1,11 @@
 use crate::{
     core::{
-        blaze_state::{BlazeCoreState, state_structs::NewItemType},
-        bootstrap::configs::config_manager::with_configs,
+        blaze_state::{
+            BlazeCoreState,
+            state_structs::{DragOwner, NewItemType},
+        },
         files::blaze_motor::motor_structs::FileEntry,
-        runtime::{
-            bus_structs::{SureTo, UiEvent},
-            event_bus::with_event_bus,
-        },
-        system::{
-            extended_info::extended_info_manager::{ExtendedInfo, GitStatus},
-            trash_manager::manager::get_backend,
-        },
+        system::extended_info::extended_info_manager::{ExtendedInfo, GitStatus},
     },
     ui::{
         blaze_ui_state::BlazeUiState,
@@ -18,9 +13,13 @@ use crate::{
         icons_cache::thumbnails::thumbnails_manager::Thumbnail,
         modules::{
             custom_context_menu::context_state::ContextMenuKind,
+            shared::{
+                shared_row_logic::{RowViewKind, handle_row_interactions},
+                view_context::ViewContext,
+            },
             utilities::{ensure_min_lightness, git_dot_color, resolve_icon, text_color_for_git},
         },
-        themes::{platform::color_ops, theme_manager::with_theme},
+        themes::platform::color_ops,
     },
     utils::formating::{format_date, format_size},
 };
@@ -30,7 +29,6 @@ use egui::{
     scroll_area::ScrollSource, text::LayoutJob, vec2,
 };
 use std::{borrow::Cow, collections::HashMap, path::Path, sync::Arc};
-use tracing::info;
 
 fn grid_file_creation(state: &mut BlazeCoreState, ui: &mut Ui, available_width: f32) {
     if let Some(item_type) = state.creating_new.clone() {
@@ -99,136 +97,6 @@ fn grid_file_creation(state: &mut BlazeCoreState, ui: &mut Ui, available_width: 
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn handle_grid_interactions(
-    ui: &mut Ui,
-    response: &egui::Response,
-    i: usize,
-    file: &Arc<FileEntry>,
-    state: &mut BlazeCoreState,
-    ui_state: &mut BlazeUiState,
-    files: &[Arc<FileEntry>],
-    content_rect: Rect,
-    rect: Rect,
-) {
-    //Habilitar seleccion con rueda de ratón
-    let middle_clicked = ui.input(|i| {
-        i.pointer.button_pressed(PointerButton::Middle)
-            && i.pointer
-                .interact_pos()
-                .map(|p| rect.contains(p))
-                .unwrap_or(false)
-    });
-
-    if middle_clicked {
-        state.resize_selection(files.len());
-        let currently = state.is_selected(i);
-        state.set_selection(i, !currently);
-        state.set_last_selected_index(Some(i));
-
-        if file.is_dir() {
-            state.add_tab_from_file(&file.full_path);
-        }
-    }
-
-    if response.drag_started_by(PointerButton::Primary) {
-        if !state.is_selected(i) {
-            state.deselect_all();
-            state.resize_selection(files.len());
-            state.set_selection(i, true);
-            state.set_last_selected_index(Some(i));
-            state.set_selection_anchor(Some(i));
-        }
-        state.grid_view.base.is_dragging_files = true;
-    }
-
-    if response.dragged_by(PointerButton::Primary) {
-        state.grid_view.base.drag_ghost_pos = ui.input(|i| i.pointer.interact_pos());
-    }
-
-    if response.drag_stopped() && state.grid_view.base.is_dragging_files {
-        state.grid_view.base.drag_ghost_pos = None;
-
-        let drop_in_file_area = ui
-            .input(|i| i.pointer.interact_pos())
-            .map(|p| p.x <= content_rect.min.x + content_rect.width() * 0.80)
-            .unwrap_or(false);
-
-        if let Some(invalid_target) = state.grid_view.base.drop_invalid_target.take() {
-            info!("No es posible mover a {:?}", invalid_target);
-        }
-
-        if drop_in_file_area {
-            let tab_id = state.active_id();
-            let dispatcher = with_event_bus(|e| e.dispatcher(tab_id));
-
-            if let Some(target) = state.grid_view.base.drop_target.take() {
-                let sources = state.get_selected_paths(files);
-
-                dispatcher
-                    .send(UiEvent::SureTo(SureTo::SureToMove {
-                        files: sources,
-                        dest: target,
-                    }))
-                    .ok();
-            } else {
-                let cwd = state.cwd();
-                let sources = state.get_selected_paths(files);
-
-                if sources.iter().all(|(_, p)| p.parent() == Some(&cwd)) {
-                    return;
-                }
-
-                dispatcher
-                    .send(UiEvent::SureTo(SureTo::SureToMove {
-                        files: sources,
-                        dest: cwd,
-                    }))
-                    .ok();
-            }
-        }
-
-        state.grid_view.base.is_dragging_files = false;
-    }
-
-    if response.secondary_clicked() {
-        state.resize_selection(files.len());
-
-        if ui.input(|i| i.modifiers.ctrl) {
-            let currently = state.is_selected(i);
-            state.set_selection(i, !currently);
-            state.set_last_selected_index(Some(i));
-        } else if !state.is_selected(i) {
-            state.deselect_all();
-            state.resize_selection(files.len());
-            state.set_selection(i, true);
-            state.set_last_selected_index(Some(i));
-        }
-    }
-
-    let cwd = state.cwd();
-    let is_in_trash = get_backend().etched_in_trash_path(&cwd);
-
-    if is_in_trash {
-        let tab_id = state.active_id();
-        let dispatcher = with_event_bus(|e| e.dispatcher(tab_id));
-        if response.secondary_clicked() {
-            ui_state.context_menu_state.handle_response(response);
-            ui_state.context_menu_state.target_sender = Some(dispatcher);
-            ui_state.context_menu_state.kind = ContextMenuKind::FileTrash;
-        }
-    } else {
-        let tab_id = state.active_id();
-        let dispatcher = with_event_bus(|e| e.dispatcher(tab_id));
-        if response.secondary_clicked() {
-            ui_state.context_menu_state.handle_response(response);
-            ui_state.context_menu_state.target_file = Some(file.clone());
-            ui_state.context_menu_state.target_sender = Some(dispatcher);
-            ui_state.context_menu_state.kind = ContextMenuKind::FileNormal;
-        }
-    }
-}
-
 fn render_rename_field(
     ui: &mut Ui,
     file: &Arc<FileEntry>,
@@ -277,12 +145,8 @@ pub fn render_grid_scrollview(
     state: &mut BlazeCoreState,
     ui_state: &mut BlazeUiState,
     content_rect: Rect,
+    ctx: &ViewContext,
 ) {
-    let current_theme = with_theme(|t| t.current());
-    let palette = current_theme.main_area.palette(&current_theme.global);
-
-    let i18n = with_configs(|c| c.get_i18n());
-
     ui_state.evict_thumbnail_cache_if_dir_changed(&state.cwd());
     ui_state.enforce_texture_cache_limit(500);
 
@@ -391,13 +255,12 @@ pub fn render_grid_scrollview(
             let (row_rect, _) =
                 ui.allocate_exact_size(vec2(available_width, row_height), Sense::hover());
 
-            if row == row_range.start && row_range.start == 0 {
-                state.grid_view.actual_origin = row_rect.min;
-            }
-
             if row == row_range.start {
-                state.grid_view.base.scroll_area_origin_y =
-                    row_rect.min.y + state.scroll_offset - (row as f32 * row_height);
+                state.grid_view.actual_origin = pos2(
+                    row_rect.min.x,
+                    row_rect.min.y + state.scroll_offset - row as f32 * row_height,
+                );
+                state.grid_view.base.scroll_area_origin_y = state.grid_view.actual_origin.y;
             }
 
             for col in 0..cols {
@@ -435,7 +298,7 @@ pub fn render_grid_scrollview(
                     );
 
                     ui.painter()
-                        .rect_filled(selection_rect, 8.0, palette.bg_hover);
+                        .rect_filled(selection_rect, 8.0, ctx.palette.bg_hover);
                 }
 
                 if state.is_selected(i) {
@@ -445,48 +308,54 @@ pub fn render_grid_scrollview(
                         pos2(rect.max.x - margin, rect.max.y - margin),
                     );
 
-                    let selection = color_ops::with_alpha(palette.accent, 60);
+                    let selection = color_ops::with_alpha(ctx.palette.accent, 60);
                     ui.painter().rect_filled(selection_rect, 8.0, selection);
                 }
 
                 // Drop target highlight
-                if let Some(ref target) = state.grid_view.base.drop_target.clone() {
+                if let Some(ref target) = state.grid_view.base.drag.drop_target.clone() {
                     if *file.full_path == **target {
                         ui.painter().rect_stroke(
                             rect,
                             8.0,
                             Stroke::new(
-                                current_theme.global.components_stroke_width,
-                                current_theme.global.success(),
+                                ctx.theme.global.components_stroke_width,
+                                ctx.theme.global.success(),
                             ),
                             StrokeKind::Middle,
                         );
                     }
                 } else if let Some(ref target_invalid) =
-                    state.grid_view.base.drop_invalid_target.clone()
+                    state.grid_view.base.drag.drop_invalid.clone()
                     && *file.full_path == **target_invalid
                 {
                     ui.painter().rect_stroke(
                         rect,
                         8.0,
                         Stroke::new(
-                            current_theme.global.components_stroke_width,
-                            current_theme.global.error(),
+                            ctx.theme.global.components_stroke_width,
+                            ctx.theme.global.error(),
                         ),
                         StrokeKind::Middle,
                     );
                 }
 
-                handle_grid_interactions(
+                handle_row_interactions(
                     ui,
                     &response,
-                    i,
-                    file,
                     state,
                     ui_state,
-                    files,
-                    content_rect,
                     rect,
+                    RowViewKind::Flat {
+                        cwd: &state.cwd(),
+                        content_rect,
+                        use_interact_pos: true,
+                        menu_source_path: false,
+                        file,
+                        files,
+                        i,
+                    },
+                    DragOwner::Grid,
                 );
 
                 // Double-click para abrir
@@ -615,13 +484,13 @@ pub fn render_grid_scrollview(
                     let dot_rect = Rect::from_center_size(dot_center, vec2(10.0, 10.0));
                     if let Some(git_status) = git {
                         let label = match git_status {
-                            GitStatus::Modified => i18n.t("git_status.modified"),
-                            GitStatus::Staged => i18n.t("git_status.staged"),
-                            GitStatus::Untracked => i18n.t("git_status.untracked"),
-                            GitStatus::Ignored => i18n.t("git_status.ignored"),
-                            GitStatus::Conflict => i18n.t("git_status.conflict"),
-                            GitStatus::Deleted => i18n.t("git_status.deleted"),
-                            GitStatus::Clean => i18n.t("git_status.clean"),
+                            GitStatus::Modified => ctx.i18n.t("git_status.modified"),
+                            GitStatus::Staged => ctx.i18n.t("git_status.staged"),
+                            GitStatus::Untracked => ctx.i18n.t("git_status.untracked"),
+                            GitStatus::Ignored => ctx.i18n.t("git_status.ignored"),
+                            GitStatus::Conflict => ctx.i18n.t("git_status.conflict"),
+                            GitStatus::Deleted => ctx.i18n.t("git_status.deleted"),
+                            GitStatus::Clean => ctx.i18n.t("git_status.clean"),
                         };
                         ui.interact(dot_rect, ui.id().with(("dot", i)), Sense::hover())
                             .on_hover_text(label);
@@ -693,13 +562,13 @@ pub fn render_grid_scrollview(
                     let tooltip = format!(
                         "{}\n{}: {}",
                         file.name,
-                        i18n.t("tools.modified"),
+                        ctx.i18n.t("tools.modified"),
                         format_date(file.modified),
                     );
                     let tooltip = if file.is_dir() {
                         tooltip
                     } else {
-                        format!("{}\n{}: {}", tooltip, i18n.t("tools.size"), size_text)
+                        format!("{}\n{}: {}", tooltip, ctx.i18n.t("tools.size"), size_text)
                     };
 
                     response.on_hover_text(tooltip);
@@ -707,13 +576,12 @@ pub fn render_grid_scrollview(
             }
         }
 
-        let mut ctx_menu = std::mem::take(&mut ui_state.context_menu_state);
-        match ctx_menu.kind {
-            ContextMenuKind::FileNormal => ctx_menu.file_context_menu(ui, state),
-            ContextMenuKind::FileTrash => ctx_menu.file_context_menu_in_trash(ui, state),
+        // Context menu
+        ui_state.with_context_menu(|menu| match menu.kind {
+            ContextMenuKind::BackgroundNormal => menu.background_context_menu(ui, state),
+            ContextMenuKind::BackgroundTrash => menu.background_context_menu_in_trash(ui, state),
             _ => {}
-        }
-        ui_state.context_menu_state = ctx_menu;
+        });
 
         if ui_state.needs_repaint || should_repaint {
             ui.ctx().request_repaint();

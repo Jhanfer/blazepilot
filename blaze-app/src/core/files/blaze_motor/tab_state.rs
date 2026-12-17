@@ -138,6 +138,27 @@ impl BlazeTabState {
         sources.get_active_files(search_filter, needs_sort, sizer_manager)
     }
 
+    /// Obtiene los archivos [`FileEntry`] asociados a `path` desde su [`FileSource`]
+    /// sin mutarlos
+    ///
+    /// Devuelve [`MotorError::NotFileSourceFound`] si no existe una fuente
+    /// asociada a la ruta
+    pub fn get_files_for_ref(
+        &self,
+        path: &Arc<Path>,
+        search_filter: &str,
+        needs_sort: bool,
+        sizer_manager: &SizerManager,
+    ) -> MotorResult<Vec<Arc<FileEntry>>> {
+        let sources = self
+            .sources
+            .iter()
+            .find(|s| s.cwd == *path)
+            .ok_or(MotorError::NotFileSourceFound(path.clone()))?;
+
+        sources.get_active_files(search_filter, needs_sort, sizer_manager)
+    }
+
     pub fn set_focus(&mut self, path: Arc<Path>) {
         self.focused = path;
     }

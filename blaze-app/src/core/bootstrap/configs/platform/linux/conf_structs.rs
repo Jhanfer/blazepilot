@@ -77,7 +77,7 @@ pub struct DetailedViewConfig {
     pub visible_columns: Vec<DetailedColumn>,
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug, Hash)]
 pub enum DetailedColumn {
     Name,
     Size,

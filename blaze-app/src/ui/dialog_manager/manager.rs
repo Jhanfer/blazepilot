@@ -70,8 +70,13 @@ impl DialogManager {
         self.selector_dialog.open(path);
     }
 
-    pub fn open_sure_move_dialog(&mut self, sources: Vec<Arc<Path>>, dest: Arc<Path>) {
-        self.sure_to_dialog.open(sources, dest);
+    pub fn open_sure_move_dialog(
+        &mut self,
+        sources: Vec<Arc<Path>>,
+        dest: Arc<Path>,
+        is_copy: bool,
+    ) {
+        self.sure_to_dialog.open(sources, dest, is_copy);
     }
 
     pub fn open_sure_to_delete(&mut self, sources: Vec<(Box<str>, Arc<Path>)>, tab_id: Uuid) {

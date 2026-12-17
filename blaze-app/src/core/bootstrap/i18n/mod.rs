@@ -4,6 +4,8 @@ use std::sync::Arc;
 use toml::Value;
 use tracing::debug;
 
+use crate::core::bootstrap::Translate;
+
 macro_rules! load_locale_str {
     ($locale:expr_2021) => {
         match $locale {
@@ -32,25 +34,6 @@ impl I18n {
             translations: Arc::new(RwLock::new(translations)),
             current_locale: Arc::new(RwLock::new(locale.to_string())),
         }
-    }
-
-    pub fn t(&self, key: &str) -> Box<str> {
-        self.translations
-            .read()
-            .get(key)
-            .cloned()
-            .unwrap_or(format!("?{key}?"))
-            .into()
-    }
-
-    pub fn t_args(&self, key: &str, args: &[(&str, &str)]) -> Box<str> {
-        let mut result = self.t(key);
-
-        for (k, v) in args {
-            result = result.replace(&format!("{{{k}}}"), v).into();
-        }
-
-        result
     }
 
     pub fn switch_locale(&self, locale: &str) {
@@ -95,5 +78,26 @@ fn flatten_value(prefix: &str, value: &Value, map: &mut HashMap<String, String>)
         other => {
             map.insert(prefix.to_string(), other.to_string());
         }
+    }
+}
+
+impl Translate for I18n {
+    fn t(&self, key: &str) -> Box<str> {
+        self.translations
+            .read()
+            .get(key)
+            .cloned()
+            .unwrap_or(format!("?{key}?"))
+            .into()
+    }
+
+    fn t_args(&self, key: &str, args: &[(&str, &str)]) -> Box<str> {
+        let mut result = self.t(key);
+
+        for (k, v) in args {
+            result = result.replace(&format!("{{{k}}}"), v).into();
+        }
+
+        result
     }
 }
